@@ -1,0 +1,303 @@
+const User = require('../models/User');
+const { AppError } = require('../middleware/errorHandler');
+const crypto = require('crypto');
+const { sendPasswordResetEmail } = require('../services/emailService');
+
+/**
+ * Hash token using SHA-256
+ * @param {string} token - Plain token
+ * @returns {string} SHA-256 hash of token
+ */
+const hashToken = (token) => {
+  return crypto.createHash('sha256').update(token).digest('hex');
+};
+
+/**
+ * Generate cryptographically secure random token
+ * @returns {string} Random token (32 bytes = 64 hex chars)
+ */
+const generateResetToken = () => {
+  return crypto.randomBytes(32).toString('hex');
+};
+
+/**
+ * Register a new user
+ */
+exports.register = async (req, res, next) => {
+  const { name, email, password } = req.body;
+
+  // Check if user already exists
+  const existingUser = await User.findOne({ email });
+  if (existingUser) {
+    return next(new AppError('User with this email already exists', 400));
+  }
+
+  // Create user
+  const user = await User.create({
+    name,
+    email,
+    password,
+  });
+
+  // Generate token
+  const token = user.generateAuthToken();
+
+  // Remove password from response
+  user.password = undefined;
+
+  res.status(201).json({
+    success: true,
+    message: 'User registered successfully',
+    data: {
+      user,
+      token,
+    },
+  });
+};
+
+/**
+ * Login user
+ */
+exports.login = async (req, res, next) => {
+  const { email, password } = req.body;
+
+  // Check if email and password provided
+  if (!email || !password) {
+    return next(new AppError('Please provide email and password', 400));
+  }
+
+  // Find user and include password for comparison
+  const user = await User.findOne({ email }).select('+password');
+  
+  if (!user) {
+    return next(new AppError('Invalid credentials', 401));
+  }
+
+  // Check password
+  const isPasswordCorrect = await user.comparePassword(password);
+  
+  if (!isPasswordCorrect) {
+    return next(new AppError('Invalid credentials', 401));
+  }
+
+  // Generate token
+  const token = user.generateAuthToken();
+
+  // Remove password from response
+  user.password = undefined;
+
+  res.status(200).json({
+    success: true,
+    message: 'Login successful',
+    data: {
+      user,
+      token,
+    },
+  });
+};
+
+/**
+ * Get current user profile
+ */
+exports.getMe = async (req, res, next) => {
+  const user = await User.findById(req.userId);
+  
+  if (!user) {
+    return next(new AppError('User not found', 404));
+  }
+
+  res.status(200).json({
+    success: true,
+    data: {
+      user,
+    },
+  });
+};
+
+/**
+ * Update user profile
+ */
+exports.updateMe = async (req, res, next) => {
+  // Prevent password updates through this route
+  if (req.body.password) {
+    return next(new AppError('This route is not for password updates', 400));
+  }
+
+  const filteredBody = {
+    name: req.body.name,
+    email: req.body.email,
+  };
+
+  // Remove undefined fields
+  Object.keys(filteredBody).forEach(key => filteredBody[key] === undefined && delete filteredBody[key]);
+
+  const user = await User.findByIdAndUpdate(req.userId, filteredBody, {
+    new: true,
+    runValidators: true,
+  });
+
+  if (!user) {
+    return next(new AppError('User not found', 404));
+  }
+
+  res.status(200).json({
+    success: true,
+    message: 'Profile updated successfully',
+    data: {
+      user,
+    },
+  });
+};
+
+/**
+ * Change password
+ */
+exports.changePassword = async (req, res, next) => {
+  const { currentPassword, newPassword } = req.body;
+
+  if (!currentPassword || !newPassword) {
+    return next(new AppError('Please provide current and new password', 400));
+  }
+
+  const user = await User.findById(req.userId).select('+password');
+  
+  if (!user) {
+    return next(new AppError('User not found', 404));
+  }
+
+  // Check current password
+  const isPasswordCorrect = await user.comparePassword(currentPassword);
+  
+  if (!isPasswordCorrect) {
+    return next(new AppError('Current password is incorrect', 401));
+  }
+
+  // Update password
+  user.password = newPassword;
+  await user.save();
+
+  res.status(200).json({
+    success: true,
+    message: 'Password changed successfully',
+  });
+};
+
+/**
+ * Logout user
+ * For JWT, logout is primarily client-side (delete token from storage).
+ * This endpoint can be used for token blacklisting in the future.
+ */
+exports.logout = async (req, res, next) => {
+  // With stateless JWT, logout is handled client-side by deleting the token
+  // Optional: Add token to blacklist/redis for immediate invalidation
+  
+  res.status(200).json({
+    success: true,
+    message: 'Logged out successfully',
+  });
+};
+
+/**
+ * Forgot password - send reset link to user's email
+ */
+exports.forgotPassword = async (req, res, next) => {
+  const { email } = req.body;
+
+  if (!email) {
+    return next(new AppError('Please provide your email address', 400));
+  }
+
+  // Find user by email (case-insensitive)
+  const user = await User.findOne({ email: email.toLowerCase() });
+
+  // Always return success to prevent email enumeration
+  // The user won't know if the email exists in the system
+  const genericResponse = {
+    success: true,
+    message: 'If an account with that email exists, a password reset link has been sent.',
+  };
+
+  if (!user) {
+    // Log for debugging but don't expose to user
+    console.log(`Password reset requested for non-existent email: ${email}`);
+    return res.status(200).json(genericResponse);
+  }
+
+  // Generate secure random token
+  const resetToken = generateResetToken();
+  
+  // Hash token before storing in database
+  const hashedToken = hashToken(resetToken);
+  
+  // Set token expiry to 15 minutes from now
+  const tokenExpiry = new Date(Date.now() + 15 * 60 * 1000);
+
+  // Save hashed token and expiry to user
+  user.resetToken = hashedToken;
+  user.resetTokenExpiry = tokenExpiry;
+  await user.save({ validateBeforeSave: false });
+
+  try {
+    // Send password reset email with plain token (not hashed)
+    await sendPasswordResetEmail(user.email, resetToken);
+    
+    console.log(`Password reset email sent to: ${user.email}`);
+  } catch (error) {
+    // If email fails, clear the token and return error
+    user.resetToken = undefined;
+    user.resetTokenExpiry = undefined;
+    await user.save({ validateBeforeSave: false });
+    
+    console.error('Failed to send password reset email:', error);
+    return next(new AppError('Failed to send password reset email. Please try again later.', 500));
+  }
+
+  res.status(200).json(genericResponse);
+};
+
+/**
+ * Reset password - verify token and update password
+ */
+exports.resetPassword = async (req, res, next) => {
+  const { token } = req.params;
+  const { password, confirmPassword } = req.body;
+
+  // Validate input
+  if (!password || !confirmPassword) {
+    return next(new AppError('Please provide both password and confirm password', 400));
+  }
+
+  if (password !== confirmPassword) {
+    return next(new AppError('Passwords do not match', 400));
+  }
+
+  if (password.length < 8) {
+    return next(new AppError('Password must be at least 8 characters', 400));
+  }
+
+  // Hash the token from URL to compare with stored hash
+  const hashedToken = hashToken(token);
+
+  // Find user with valid (non-expired) reset token
+  const user = await User.findOne({
+    resetToken: hashedToken,
+    resetTokenExpiry: { $gt: Date.now() },
+  }).select('+password');
+
+  if (!user) {
+    return next(new AppError('Invalid or expired reset token. Please request a new password reset.', 400));
+  }
+
+  // Update password (will be hashed by pre-save hook)
+  user.password = password;
+  user.resetToken = undefined;
+  user.resetTokenExpiry = undefined;
+  await user.save();
+
+  console.log(`Password successfully reset for user: ${user.email}`);
+
+  res.status(200).json({
+    success: true,
+    message: 'Password has been reset successfully. You can now log in with your new password.',
+  });
+};
