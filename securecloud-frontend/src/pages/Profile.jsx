@@ -227,6 +227,8 @@ const Profile = () => {
       errors.newPassword = 'Include at least one lowercase letter';
     } else if (!/\d/.test(passwordData.newPassword)) {
       errors.newPassword = 'Include at least one number';
+    } else if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(passwordData.newPassword)) {
+      errors.newPassword = 'Include at least one special character (!@#$%^&*...)';
     }
 
     if (
@@ -234,7 +236,7 @@ const Profile = () => {
       passwordData.newPassword === passwordData.currentPassword
     ) {
       errors.newPassword =
-        'New password must differ from your current password';
+        'New password must be different from your current password';
     }
 
     if (!passwordData.confirmPassword) {
@@ -326,6 +328,10 @@ const Profile = () => {
       label: 'Number',
       met: /\d/.test(passwordData.newPassword),
     },
+    {
+      label: 'Special char',
+      met: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(passwordData.newPassword),
+    },
   ];
 
   const requirementCount = passwordRequirements.filter(
@@ -334,6 +340,7 @@ const Profile = () => {
 
   const passwordStrength = [
     { label: 'Enter a password', color: 'bg-gray-200' },
+    { label: 'Very Weak', color: 'bg-rose-500' },
     { label: 'Weak', color: 'bg-rose-500' },
     { label: 'Fair', color: 'bg-amber-500' },
     { label: 'Good', color: 'bg-blue-500' },

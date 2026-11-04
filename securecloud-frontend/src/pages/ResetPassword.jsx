@@ -60,6 +60,10 @@ const ResetPassword = () => {
       label: 'Contains number',
       met: /\d/.test(formData.password),
     },
+    {
+      label: 'Contains special character',
+      met: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(formData.password),
+    },
   ];
 
   // Validate form.
@@ -79,6 +83,9 @@ const ResetPassword = () => {
     } else if (!/\d/.test(formData.password)) {
       newErrors.password =
         'Password must contain at least one number';
+    } else if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(formData.password)) {
+      newErrors.password =
+        'Password must contain at least one special character (!@#$%^&*...)';
     }
 
     if (!formData.confirmPassword) {
@@ -376,7 +383,7 @@ const ResetPassword = () => {
 
         .password-strength-bars {
           display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
+          grid-template-columns: repeat(5, minmax(0, 1fr));
           gap: 7px;
           margin-bottom: 13px;
         }

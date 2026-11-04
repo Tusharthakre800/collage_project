@@ -1,6 +1,7 @@
 const User = require('../models/User');
 const { AppError } = require('../middleware/errorHandler');
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const { sendPasswordResetEmail } = require('../services/emailService');
 
 /**
@@ -172,7 +173,19 @@ exports.changePassword = async (req, res, next) => {
     return next(new AppError('Current password is incorrect', 401));
   }
 
-  // Update password
+  // Check if new password is same as current password
+  const isSamePassword = await user.comparePassword(newPassword);
+  if (isSamePassword) {
+    return next(new AppError('New password must be different from your current password', 400));
+  }
+
+  // Validate new password strength
+  const passwordValidation = validatePasswordStrength(newPassword);
+  if (!passwordValidation.valid) {
+    return next(new AppError(passwordValidation.message, 400));
+  }
+
+  // Update password (will be hashed by pre-save hook)
   user.password = newPassword;
   await user.save();
 
@@ -180,6 +193,30 @@ exports.changePassword = async (req, res, next) => {
     success: true,
     message: 'Password changed successfully',
   });
+};
+
+/**
+ * Validate password strength
+ * @param {string} password - Password to validate
+ * @returns {Object} - Validation result
+ */
+const validatePasswordStrength = (password) => {
+  if (password.length < 8) {
+    return { valid: false, message: 'Password must be at least 8 characters' };
+  }
+  if (!/[A-Z]/.test(password)) {
+    return { valid: false, message: 'Password must contain at least one uppercase letter' };
+  }
+  if (!/[a-z]/.test(password)) {
+    return { valid: false, message: 'Password must contain at least one lowercase letter' };
+  }
+  if (!/\d/.test(password)) {
+    return { valid: false, message: 'Password must contain at least one number' };
+  }
+  if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password)) {
+    return { valid: false, message: 'Password must contain at least one special character (!@#$%^&*...)' };
+  }
+  return { valid: true };
 };
 
 /**
@@ -271,21 +308,49 @@ exports.resetPassword = async (req, res, next) => {
     return next(new AppError('Passwords do not match', 400));
   }
 
-  if (password.length < 8) {
-    return next(new AppError('Password must be at least 8 characters', 400));
+  // Validate new password strength (same as changePassword)
+  const passwordValidation = validatePasswordStrength(password);
+  if (!passwordValidation.valid) {
+    return next(new AppError(passwordValidation.message, 400));
   }
 
   // Hash the token from URL to compare with stored hash
   const hashedToken = hashToken(token);
 
   // Find user with valid (non-expired) reset token
+  // Include password and passwordHistory for reuse check
   const user = await User.findOne({
     resetToken: hashedToken,
     resetTokenExpiry: { $gt: Date.now() },
-  }).select('+password');
+  }).select('+password +passwordHistory');
 
   if (!user) {
     return next(new AppError('Invalid or expired reset token. Please request a new password reset.', 400));
+  }
+
+  // Check if new password matches current password
+  const isSameAsCurrent = await user.comparePassword(password);
+  if (isSameAsCurrent) {
+    return next(new AppError('You cannot reuse an old password. Please choose a different password.', 400));
+  }
+
+  // Check if new password matches any of the last 5 passwords in history
+  const passwordHistory = user.passwordHistory || [];
+  for (const oldHash of passwordHistory) {
+    const isMatch = await bcrypt.compare(password, oldHash);
+    if (isMatch) {
+      return next(new AppError('You cannot reuse an old password. Please choose a different password.', 400));
+    }
+  }
+
+  // Save current password to history (before updating)
+  if (user.password) {
+    user.passwordHistory = user.passwordHistory || [];
+    user.passwordHistory.unshift(user.password); // Add current password hash to beginning
+    // Keep only last 5 password hashes
+    if (user.passwordHistory.length > 5) {
+      user.passwordHistory = user.passwordHistory.slice(0, 5);
+    }
   }
 
   // Update password (will be hashed by pre-save hook)

@@ -54,6 +54,12 @@ const userSchema = new mongoose.Schema({
     type: Date,
     select: false,
   },
+  // Password history for reuse prevention (stores last 5 password hashes)
+  passwordHistory: {
+    type: [String],
+    default: [],
+    select: false, // Don't include in queries by default
+  },
 }, {
   timestamps: true,
 });
