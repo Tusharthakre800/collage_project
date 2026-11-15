@@ -47,6 +47,13 @@ router.patch('/me', authenticate, catchAsync(authController.updateMe));
 router.patch('/change-password', authenticate, catchAsync(authController.changePassword));
 
 /**
+ * @route   POST /api/auth/first-time-password-change
+ * @desc    First-time password change for admin-created accounts
+ * @access  Private
+ */
+router.post('/first-time-password-change', authenticate, catchAsync(authController.firstTimePasswordChange));
+
+/**
  * @route   POST /api/auth/logout
  * @desc    Logout user (client-side token removal, optional server-side blacklist)
  * @access  Private

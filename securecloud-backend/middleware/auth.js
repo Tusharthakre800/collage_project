@@ -97,4 +97,58 @@ const optionalAuth = async (req, res, next) => {
 module.exports = {
   authenticate,
   optionalAuth,
+  authorizeAdmin: (req, res, next) => {
+    if (!req.user || (req.user.role !== 'admin' && req.user.role !== 'superadmin')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Admin privileges required.',
+      });
+    }
+    next();
+  },
+  authorizeSuperAdmin: (req, res, next) => {
+    if (!req.user || req.user.role !== 'superadmin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Super Admin privileges required.',
+      });
+    }
+    next();
+  },
+  // Check if user can manage other admins (only superadmin)
+  authorizeAdminManagement: (req, res, next) => {
+    if (!req.user || req.user.role !== 'superadmin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. Only Super Admin can manage administrators.',
+      });
+    }
+    next();
+  },
+  // Check if target user is modifiable (prevent Super Admin modification via admin APIs)
+  authorizeModifiableUser: (req, res, next) => {
+    // This middleware checks if the target user (from params) can be modified
+    // Super Admin cannot be modified via admin APIs
+    next(); // The actual check is done in the controller
+  },
+  // Block storage access for blocked users while allowing profile/account access
+  authorizeStorageAccess: (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Access denied. Authentication required.',
+      });
+    }
+
+    if (req.user.isBlocked) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account has been blocked from using Cloud Storage. Please contact the administrator for assistance.',
+        code: 'STORAGE_BLOCKED',
+        isBlocked: true,
+      });
+    }
+
+    next();
+  },
 };

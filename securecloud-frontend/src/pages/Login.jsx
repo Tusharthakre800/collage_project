@@ -57,9 +57,19 @@ const Login = () => {
     setLoading(true);
 
     try {
-      await login(formData.email.trim(), formData.password);
+      const result = await login(formData.email.trim(), formData.password);
       toast.success('Welcome back!');
-      navigate('/dashboard');
+      
+      // Check if first-time password change is required
+      if (result.mustChangePassword) {
+        navigate('/first-time-password-change', { state: { mustChangePassword: true } });
+      } else {
+        // Redirect based on role
+        const redirectPath = (result.user?.role === 'admin' || result.user?.role === 'superadmin') 
+          ? '/admin/dashboard' 
+          : '/dashboard';
+        navigate(redirectPath);
+      }
     } catch (error) {
       const message =
         error.response?.data?.message ||

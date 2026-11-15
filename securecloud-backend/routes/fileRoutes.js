@@ -1,7 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const fileController = require('../controllers/fileController');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, authorizeStorageAccess } = require('../middleware/auth');
 const { catchAsync } = require('../middleware/errorHandler');
 
 const router = express.Router();
@@ -38,6 +38,10 @@ const upload = multer({
 
 // All routes require authentication
 router.use(authenticate);
+
+// Apply storage access authorization to all file/storage routes
+// This blocks storage operations for blocked users while allowing them to log in and access profile
+router.use(authorizeStorageAccess);
 
 /**
  * @route   POST /api/files

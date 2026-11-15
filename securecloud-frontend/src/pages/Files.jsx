@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { filesAPI } from '../services/api';
 import {
   Loader2,
@@ -10,6 +11,8 @@ import {
   Cloud,
   LockKeyhole,
   FolderOpen,
+  AlertCircle,
+  UserCog,
 } from 'lucide-react';
 import FileUpload from '../components/FileUpload';
 import FileList from '../components/FileList';
@@ -17,6 +20,7 @@ import { formatFileSize } from '../utils/helpers';
 import { toast } from 'react-hot-toast';
 
 const Files = () => {
+  const { isBlocked } = useAuth();
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -80,6 +84,24 @@ const Files = () => {
     <div className="min-h-full bg-slate-50 px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-6">
 
+        {/* Blocked user banner */}
+        {isBlocked && (
+          <div className="relative flex items-start gap-4 rounded-2xl border border-rose-200 bg-rose-50 p-4 shadow-sm" role="alert">
+            <div className="flex-shrink-0 rounded-lg bg-rose-100 p-2.5 text-rose-600">
+              <AlertCircle className="h-5 w-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm font-semibold text-rose-900">Cloud Storage Access Blocked</h3>
+              <p className="mt-1 text-sm text-rose-700">
+                Your account has been blocked from using Cloud Storage. You cannot upload, download, delete, rename, or manage files.
+              </p>
+              <p className="mt-2 text-sm text-rose-700">
+                Please contact the administrator for assistance.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Page heading */}
         <section className="relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950 via-indigo-900 to-violet-800 p-6 text-white shadow-xl sm:p-8">
           <div className="pointer-events-none absolute -right-16 -top-24 -z-10 h-72 w-72 rounded-full bg-violet-400/25 blur-3xl" />
@@ -125,7 +147,7 @@ const Files = () => {
                 </div>
               </div>
               <div className="w-full">
-                <FileUpload onUploadComplete={handleUploadComplete} maxFiles={10} />
+                <FileUpload onUploadComplete={handleUploadComplete} maxFiles={10} isBlocked={isBlocked} />
               </div>
             </div>
           </div>
@@ -249,7 +271,7 @@ const Files = () => {
             </div>
           ) : (
             <div className="max-h-[calc(3*80px)] overflow-y-auto p-3 sm:p-5">
-              <FileList files={files} onRefresh={refreshAll} />
+              <FileList files={files} onRefresh={refreshAll} isBlocked={isBlocked} />
             </div>
           )}
         </section>

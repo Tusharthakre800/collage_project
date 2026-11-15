@@ -129,6 +129,26 @@ const registerRateLimiter = createIpRateLimiter({
   message: 'Too many registration attempts. Please try again later.',
 });
 
+/**
+ * Rate limiter for general API endpoints (users, admin, dashboard, profile, statistics, etc.)
+ * Higher limits for general API usage
+ */
+const generalApiLimiter = createUserRateLimiter({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 500, // 500 requests per 15 minutes per user
+  message: 'Too many requests. Please try again later.',
+});
+
+/**
+ * Rate limiter for storage/file APIs - keeps existing limits
+ * Applied to /api/files routes (upload, download, list, delete, storage usage)
+ */
+const storageApiLimiter = createUserRateLimiter({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 300, // 300 requests per hour per user (combines list, upload, download, delete, storage usage)
+  message: 'Storage API limit exceeded. Please try again later.',
+});
+
 module.exports = {
   createUserRateLimiter,
   createIpRateLimiter,
@@ -140,4 +160,6 @@ module.exports = {
   resetPasswordRateLimiter,
   loginRateLimiter,
   registerRateLimiter,
+  generalApiLimiter,
+  storageApiLimiter,
 };

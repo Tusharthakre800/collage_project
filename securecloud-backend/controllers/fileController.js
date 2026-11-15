@@ -26,8 +26,10 @@ const ALLOWED_MIME_TYPES = [
 // Maximum file size (10MB)
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
-// Storage quota constant (300 MB = 314,572,800 bytes)
-const STORAGE_QUOTA = 300 * 1024 * 1024;
+// Storage quota constants
+const DEFAULT_STORAGE_LIMIT = 300 * 1024 * 1024; // 300 MB
+const MAX_ADDITIONAL_STORAGE = 200 * 1024 * 1024; // 200 MB
+const MAX_TOTAL_STORAGE = DEFAULT_STORAGE_LIMIT + MAX_ADDITIONAL_STORAGE; // 500 MB
 
 /**
  * Upload file
@@ -298,16 +300,17 @@ exports.renameFile = async (req, res, next) => {
  * Get storage usage
  */
 exports.getStorageUsage = async (req, res, next) => {
-  const user = await User.findById(req.userId).select('storageLimit storageUsed');
+  const user = await User.findById(req.userId).select('storageLimit storageUsed additionalStorage');
   
   if (!user) {
     return next(new AppError('User not found', 404));
   }
 
-  const storageLimit = user.storageLimit || STORAGE_QUOTA;
+  const storageLimit = user.storageLimit || DEFAULT_STORAGE_LIMIT;
   const storageUsed = user.storageUsed || 0;
   const storageRemaining = storageLimit - storageUsed;
   const percentageUsed = storageLimit > 0 ? ((storageUsed / storageLimit) * 100).toFixed(1) : 0;
+  const additionalStorage = user.additionalStorage || 0;
 
   res.status(200).json({
     success: true,
@@ -316,6 +319,10 @@ exports.getStorageUsage = async (req, res, next) => {
       storageUsed,
       storageRemaining,
       percentageUsed: parseFloat(percentageUsed),
+      additionalStorage,
+      baseStorage: DEFAULT_STORAGE_LIMIT,
+      maxAdditionalStorage: MAX_ADDITIONAL_STORAGE,
+      maxTotalStorage: MAX_TOTAL_STORAGE,
     },
   });
 }

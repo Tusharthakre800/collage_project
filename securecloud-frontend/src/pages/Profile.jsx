@@ -24,9 +24,19 @@ import {
   X,
   Upload,
   CloudUpload,
+  Database,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import Avatar from '../components/Avatar';
+
+// Format bytes helper
+const formatBytes = (bytes) => {
+  if (bytes === 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+};
 
 const Profile = () => {
   const { user, updateProfile, changePassword, refreshProfile } = useAuth();
@@ -505,6 +515,68 @@ const Profile = () => {
                 <div><label htmlFor="email" className="mb-2 block text-sm font-semibold text-slate-700">Email Address</label><div className="relative"><Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input id="email" name="email" type="email" autoComplete="email" value={profileData.email} readOnly className="w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 py-3 pl-10 pr-11 text-sm text-slate-500" /><Lock className="absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /></div><p className="mt-2 text-xs text-slate-500">Your email address cannot be changed here.</p></div>
                 <button type="submit" disabled={profileLoading} className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-violet-600/15 transition hover:from-violet-700 hover:to-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">{profileLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : profileSaved ? <CheckCircle className="h-4 w-4" /> : <Check className="h-4 w-4" />}{profileLoading ? 'Saving changes...' : profileSaved ? 'Saved successfully' : 'Save Changes'}</button>
               </form>
+            </section>
+
+            {/* Storage Information */}
+            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-5 sm:px-6">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600"><Database className="h-5 w-5" /></div>
+                <div><h2 className="font-bold text-slate-900">Storage</h2><p className="mt-0.5 text-xs text-slate-500">View your storage allocation and usage.</p></div>
+              </div>
+              <div className="p-5 sm:p-6">
+                <div className="space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-sm font-medium text-slate-700">Storage Usage</span>
+                      <span className="text-sm font-semibold text-slate-900">
+                        {user?.storageUsagePercent || 0}%
+                      </span>
+                    </div>
+                    <div className="h-3 bg-slate-200 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
+                        style={{ width: `${user?.storageUsagePercent || 0}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="p-4 rounded-xl bg-slate-50">
+                      <p className="text-xs text-slate-500">Total Allocated</p>
+                      <p className="text-lg font-bold text-slate-900 mt-1">
+                        {formatBytes(user?.storageLimit || 0)}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-slate-50">
+                      <p className="text-xs text-slate-500">Used</p>
+                      <p className="text-lg font-bold text-slate-900 mt-1">
+                        {formatBytes(user?.storageUsed || 0)}
+                      </p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-slate-50">
+                      <p className="text-xs text-slate-500">Available</p>
+                      <p className="text-lg font-bold text-emerald-600 mt-1">
+                        {formatBytes(user?.availableStorage || 0)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-100">
+                    <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-100">
+                      <p className="text-xs text-emerald-700">Base Storage</p>
+                      <p className="text-lg font-bold text-emerald-900 mt-1">
+                        {formatBytes(300 * 1024 * 1024)}
+                      </p>
+                      <p className="text-xs text-emerald-600 mt-1">Guaranteed</p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-violet-50 border border-violet-100">
+                      <p className="text-xs text-violet-700">Additional Storage</p>
+                      <p className="text-lg font-bold text-violet-900 mt-1">
+                        {formatBytes(user?.additionalStorage || 0)}
+                      </p>
+                      <p className="text-xs text-violet-600 mt-1">Up to 200 MB</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </section>
 
             {/* Account information */}

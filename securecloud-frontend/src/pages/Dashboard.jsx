@@ -1,8 +1,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { filesAPI } from '../services/api';
+import { filesAPI, supportAPI } from '../services/api';
 import {
   Loader2,
   Upload,
@@ -19,13 +19,17 @@ import {
   LockKeyhole,
   Files,
   ChevronRight,
+  AlertCircle,
+  UserCog,
+  MessageSquareText,
 } from 'lucide-react';
 import Avatar from '../components/Avatar';
 import { formatFileSize } from '../utils/helpers';
 import { toast } from 'react-hot-toast';
 
 const Dashboard = () => {
-  const { user } = useAuth();
+  const { user, isBlocked } = useAuth();
+  const navigate = useNavigate();
 
   const [stats, setStats] = useState({
     totalFiles: 0,
@@ -43,6 +47,9 @@ const Dashboard = () => {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [supportTickets, setSupportTickets] = useState([]);
+  const [supportTicketsLoading, setSupportTicketsLoading] = useState(true);
+  const [supportTicketsError, setSupportTicketsError] = useState('');
 
   const loadStorageUsage = useCallback(async () => {
     try {
@@ -96,15 +103,37 @@ const Dashboard = () => {
     }
   }, []);
 
+  const loadSupportTickets = useCallback(async () => {
+    try {
+      setSupportTicketsLoading(true);
+      setSupportTicketsError('');
+      const response = await supportAPI.getMyTickets();
+      const tickets = response.data?.data?.tickets;
+      if (!Array.isArray(tickets)) {
+        throw new Error('The support tickets response was invalid.');
+      }
+      setSupportTickets(tickets);
+    } catch (error) {
+      console.error('Failed to load support tickets:', error);
+      setSupportTicketsError(
+        error.response?.data?.message || error.message || 'Failed to load support requests.'
+      );
+    } finally {
+      setSupportTicketsLoading(false);
+    }
+  }, []);
+
   const refreshDashboard = useCallback(() => {
     loadDashboardData(true);
     loadStorageUsage();
-  }, [loadDashboardData, loadStorageUsage]);
+    loadSupportTickets();
+  }, [loadDashboardData, loadStorageUsage, loadSupportTickets]);
 
   useEffect(() => {
     loadDashboardData();
     loadStorageUsage();
-  }, [loadDashboardData, loadStorageUsage]);
+    loadSupportTickets();
+  }, [loadDashboardData, loadStorageUsage, loadSupportTickets]);
 
   const handleUploadComplete = () => refreshDashboard();
 
@@ -130,6 +159,24 @@ const Dashboard = () => {
     <div className="min-h-full bg-slate-50 px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1600px] space-y-6">
 
+        {/* Blocked user banner */}
+        {isBlocked && (
+          <div className="relative flex items-start gap-4 rounded-2xl border border-rose-200 bg-rose-50 p-4 shadow-sm" role="alert">
+            <div className="flex-shrink-0 rounded-lg bg-rose-100 p-2.5 text-rose-600">
+              <AlertCircle className="h-5 w-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm font-semibold text-rose-900">Cloud Storage Access Blocked</h3>
+              <p className="mt-1 text-sm text-rose-700">
+                Your account has been blocked from using Cloud Storage. You can still view your profile and account information, but you cannot upload, download, or manage files.
+              </p>
+              <p className="mt-2 text-sm text-rose-700">
+                Please contact the administrator for assistance.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Welcome banner */}
         <section className="relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950 via-indigo-900 to-violet-800 p-6 text-white shadow-xl sm:p-8 lg:p-9">
           <div className="pointer-events-none absolute -right-16 -top-24 -z-10 h-72 w-72 rounded-full bg-violet-400/25 blur-3xl" />
@@ -151,14 +198,27 @@ const Dashboard = () => {
                 Everything you need to manage your secure cloud storage, all in one place.
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
-                <Link
-                  to="/files"
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-indigo-950 shadow-lg transition hover:-translate-y-0.5 hover:bg-indigo-50"
-                >
-                  <Upload className="h-4 w-4" />
-                  Upload a file
-                  <ArrowUpRight className="h-4 w-4" />
-                </Link>
+                {isBlocked ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-5 py-3 text-sm font-semibold text-white/50 shadow-lg cursor-not-allowed"
+                    title="Cloud Storage access is blocked"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Upload a file (Blocked)
+                    <LockKeyhole className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <Link
+                    to="/files"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-indigo-950 shadow-lg transition hover:-translate-y-0.5 hover:bg-indigo-50"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Upload a file
+                    <ArrowUpRight className="h-4 w-4" />
+                  </Link>
+                )}
               </div>
             </div>
 
@@ -232,6 +292,77 @@ const Dashboard = () => {
           </div>
         </section>
 
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <div className="mb-4 flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+              <MessageSquareText className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">My Support Requests</h2>
+              <p className="text-sm text-slate-500">Track updates and admin responses</p>
+            </div>
+          </div>
+
+          <div className="h-[28.5rem] overflow-y-auto pr-2">
+            {supportTicketsLoading ? (
+              <div className="flex h-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 text-sm text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading your support requests...
+              </div>
+            ) : supportTicketsError ? (
+              <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center">
+                <p className="text-sm text-rose-700">{supportTicketsError}</p>
+                <button
+                  type="button"
+                  onClick={loadSupportTickets}
+                  className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-100"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : supportTickets.length === 0 ? (
+              <div className="flex h-full items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-500">
+                No support requests yet. Use the Help / Support option in the navbar to submit a request.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {supportTickets.map((ticket) => (
+                  <article key={ticket._id} className="h-36 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">{ticket.subject}</p>
+                        <p className="truncate text-xs text-slate-500">{ticket.category}</p>
+                      </div>
+                      <span className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-medium ${
+                        ticket.status === 'resolved' ? 'bg-emerald-100 text-emerald-700' :
+                        ticket.status === 'in_progress' ? 'bg-amber-100 text-amber-700' :
+                        ticket.status === 'rejected' ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'
+                      }`}>
+                        {ticket.status === 'in_progress' ? 'In Progress' : ticket.status === 'rejected' ? 'Rejected' : ticket.status === 'resolved' ? 'Resolved' : 'Open'}
+                      </span>
+                    </div>
+                    {ticket.requestedStorage > 0 && (
+                      <p className="mt-1 truncate text-xs font-medium text-violet-700">
+                        Requested storage: {ticket.requestedStorage} MB
+                      </p>
+                    )}
+                    {ticket.adminReply ? (
+                      <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-800">
+                        <span className="font-semibold">Admin reply:</span>{' '}
+                        <span className="line-clamp-2 break-words">{ticket.adminReply}</span>
+                      </div>
+                    ) : (
+                      <p className="mt-2 truncate text-sm text-slate-500">
+                        Awaiting a response from the SecureCloud admin team.
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+
         {/* Overview heading */}
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
@@ -295,12 +426,23 @@ const Dashboard = () => {
                   Your latest files in SecureCloud
                 </p>
               </div>
-              <Link
-                to="/files"
-                className="inline-flex items-center gap-1 text-sm font-semibold text-violet-700 hover:text-violet-900"
-              >
-                View all <ChevronRight className="h-4 w-4" />
-              </Link>
+              {isBlocked ? (
+                <button
+                  type="button"
+                  disabled
+                  className="inline-flex items-center gap-1 text-sm font-semibold text-slate-400 cursor-not-allowed"
+                  title="Cloud Storage access is blocked"
+                >
+                  View all <ChevronRight className="h-4 w-4" />
+                </button>
+              ) : (
+                <Link
+                  to="/files"
+                  className="inline-flex items-center gap-1 text-sm font-semibold text-violet-700 hover:text-violet-900"
+                >
+                  View all <ChevronRight className="h-4 w-4" />
+                </Link>
+              )}
             </div>
 
             {stats.recentFiles.length > 0 ? (
@@ -338,15 +480,31 @@ const Dashboard = () => {
                 </div>
                 <h3 className="mt-4 font-semibold text-slate-900">No files uploaded yet</h3>
                 <p className="mt-1 text-sm text-slate-500">
-                  Upload your first file to start using your secure storage.
+                  {isBlocked 
+                    ? 'Your Cloud Storage access has been blocked. Contact your administrator to restore access.' 
+                    : 'Upload your first file to start using your secure storage.'
+                  }
                 </p>
-                <Link
-                  to="/files"
-                  className="mt-4 inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-700"
-                >
-                  <Upload className="h-4 w-4" />
-                  Upload a file
-                </Link>
+                {isBlocked ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="mt-4 inline-flex items-center gap-2 rounded-xl bg-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-400 cursor-not-allowed"
+                    title="Cloud Storage access is blocked"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Upload a file (Blocked)
+                    <LockKeyhole className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <Link
+                    to="/files"
+                    className="mt-4 inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-700"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Upload a file
+                  </Link>
+                )}
               </div>
             )}
           </div>

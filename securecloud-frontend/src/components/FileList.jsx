@@ -15,6 +15,8 @@ import {
   RefreshCw,
   ChevronLeft,
   ChevronRight,
+  LockKeyhole,
+  AlertCircle,
 } from 'lucide-react';
 
 import {
@@ -29,7 +31,7 @@ import EmptyState, { EmptySearch } from './EmptyState';
 
 const ITEMS_PER_PAGE = 4;
 
-const FileList = ({ files: initialFiles = [], onRefresh }) => {
+const FileList = ({ files: initialFiles = [], onRefresh, isBlocked = false }) => {
   const [files, setFiles] = useState(initialFiles);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -220,10 +222,10 @@ const FileList = ({ files: initialFiles = [], onRefresh }) => {
       toast.success('File downloaded');
     } catch (error) {
       console.error('Download failed:', error);
-
-      toast.error(
-        error.response?.data?.message || 'Download failed'
-      );
+      // Error toast handled by API interceptor for STORAGE_BLOCKED
+      if (error.response?.data?.code !== 'STORAGE_BLOCKED') {
+        toast.error(error.response?.data?.message || 'Download failed');
+      }
     } finally {
       setDropdownOpen(null);
     }
@@ -262,10 +264,10 @@ const FileList = ({ files: initialFiles = [], onRefresh }) => {
       }
     } catch (error) {
       console.error('Delete failed:', error);
-
-      toast.error(
-        error.response?.data?.message || 'Delete failed'
-      );
+      // Error toast handled by API interceptor for STORAGE_BLOCKED
+      if (error.response?.data?.code !== 'STORAGE_BLOCKED') {
+        toast.error(error.response?.data?.message || 'Delete failed');
+      }
     } finally {
       setDeletingId(null);
       setDropdownOpen(null);
@@ -343,10 +345,10 @@ const FileList = ({ files: initialFiles = [], onRefresh }) => {
       }
     } catch (error) {
       console.error('Rename failed:', error);
-
-      toast.error(
-        error.response?.data?.message || 'Rename failed'
-      );
+      // Error toast handled by API interceptor for STORAGE_BLOCKED
+      if (error.response?.data?.code !== 'STORAGE_BLOCKED') {
+        toast.error(error.response?.data?.message || 'Rename failed');
+      }
     }
   };
 
@@ -375,6 +377,21 @@ const FileList = ({ files: initialFiles = [], onRefresh }) => {
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+
+      {/* Blocked user banner */}
+      {isBlocked && (
+        <div className="flex items-start gap-3 border-b border-rose-200 bg-rose-50 p-3 sm:p-4" role="alert">
+          <div className="flex-shrink-0 rounded-lg bg-rose-100 p-2 text-rose-600">
+            <AlertCircle className="h-4 w-4" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h4 className="text-sm font-semibold text-rose-900">Cloud Storage Access Blocked</h4>
+            <p className="mt-0.5 text-sm text-rose-700">
+              Your account has been blocked from using Cloud Storage. You cannot download, rename, or delete files.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Fixed toolbar */}
       <div className="flex flex-col gap-3 border-b border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
@@ -595,26 +612,45 @@ const FileList = ({ files: initialFiles = [], onRefresh }) => {
                       <button
                         type="button"
                         onClick={() => handleDownload(file)}
-                        className="flex w-full items-center px-4 py-2.5 text-left text-sm text-slate-700 transition hover:bg-gray-50"
+                        disabled={isBlocked}
+                        className={`flex w-full items-center px-4 py-2.5 text-left text-sm transition ${
+                          isBlocked
+                            ? 'text-slate-400 cursor-not-allowed'
+                            : 'text-slate-700 hover:bg-gray-50'
+                        }`}
+                        title={isBlocked ? 'Download blocked - Cloud Storage access is blocked' : ''}
                       >
                         <Download className="mr-3 h-4 w-4 text-gray-600" />
                         Download
+                        {isBlocked && <LockKeyhole className="ml-2 h-3.5 w-3.5 text-rose-500" />}
                       </button>
 
                       <button
                         type="button"
                         onClick={() => startRename(file)}
-                        className="flex w-full items-center px-4 py-2.5 text-left text-sm text-slate-700 transition hover:bg-gray-50"
+                        disabled={isBlocked}
+                        className={`flex w-full items-center px-4 py-2.5 text-left text-sm transition ${
+                          isBlocked
+                            ? 'text-slate-400 cursor-not-allowed'
+                            : 'text-slate-700 hover:bg-gray-50'
+                        }`}
+                        title={isBlocked ? 'Rename blocked - Cloud Storage access is blocked' : ''}
                       >
                         <Edit2 className="mr-3 h-4 w-4 text-gray-600" />
                         Rename
+                        {isBlocked && <LockKeyhole className="ml-2 h-3.5 w-3.5 text-rose-500" />}
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleDelete(file)}
-                        disabled={deletingId === file._id}
-                        className="flex w-full items-center px-4 py-2.5 text-left text-sm text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+                        disabled={deletingId === file._id || isBlocked}
+                        className={`flex w-full items-center px-4 py-2.5 text-left text-sm transition ${
+                          isBlocked
+                            ? 'text-slate-400 cursor-not-allowed'
+                            : 'text-rose-600 hover:bg-rose-50 disabled:opacity-50'
+                        }`}
+                        title={isBlocked ? 'Delete blocked - Cloud Storage access is blocked' : ''}
                       >
                         {deletingId === file._id ? (
                           <Loader2 className="mr-3 h-4 w-4 animate-spin" />
@@ -622,6 +658,7 @@ const FileList = ({ files: initialFiles = [], onRefresh }) => {
                           <Trash2 className="mr-3 h-4 w-4" />
                         )}
                         Delete
+                        {isBlocked && <LockKeyhole className="ml-2 h-3.5 w-3.5 text-rose-500" />}
                       </button>
                     </div>
                   )}

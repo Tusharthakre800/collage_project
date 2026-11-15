@@ -3,6 +3,8 @@ const { AppError } = require('../middleware/errorHandler');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { sendPasswordResetEmail } = require('../services/emailService');
+const LoginAttempt = require('../models/LoginAttempt');
+const notificationService = require('../services/notificationService');
 
 /**
  * Hash token using SHA-256
@@ -68,18 +70,108 @@ exports.login = async (req, res, next) => {
   }
 
   // Find user and include password for comparison
-  const user = await User.findOne({ email }).select('+password');
+  const user = await User.findOne({ email: email.trim().toLowerCase() })
+    .select('+password +mustChangePassword +recognizedDevices');
   
   if (!user) {
     return next(new AppError('Invalid credentials', 401));
+  }
+
+  // Check if user is active
+  if (!user.isActive) {
+    return next(new AppError('Your account is deactivated. Please contact support.', 403));
   }
 
   // Check password
   const isPasswordCorrect = await user.comparePassword(password);
   
   if (!isPasswordCorrect) {
+    const attemptedAt = new Date();
+    const windowStartedAt = new Date(
+      Math.floor(attemptedAt.getTime() / notificationService.FAILED_LOGIN_WINDOW_MS)
+      * notificationService.FAILED_LOGIN_WINDOW_MS
+    );
+    await LoginAttempt.create({ userId: user._id, attemptedAt });
+    const attemptCount = await LoginAttempt.countDocuments({
+      userId: user._id,
+      attemptedAt: { $gte: new Date(attemptedAt.getTime() - notificationService.FAILED_LOGIN_WINDOW_MS) },
+    });
+
+    if (attemptCount >= notificationService.FAILED_LOGIN_THRESHOLD) {
+      await notificationService.recordMultipleFailedLogins({
+        userId: user._id,
+        attemptCount,
+        windowStartedAt,
+      });
+    }
+
     return next(new AppError('Invalid credentials', 401));
   }
+
+  await LoginAttempt.deleteMany({ userId: user._id });
+
+  const deviceId = typeof req.body.deviceId === 'string' && req.body.deviceId.length <= 128
+    ? req.body.deviceId
+    : req.get('User-Agent') || 'unknown-device';
+  const deviceIdHash = hashToken(deviceId);
+  const deviceInfo = (req.get('User-Agent') || 'Unknown device').slice(0, 200);
+  const recognizedDevices = user.recognizedDevices || [];
+  const recognizedDevice = recognizedDevices.find((device) => device.deviceIdHash === deviceIdHash);
+  const isNewDevice = !recognizedDevice;
+
+  if (recognizedDevice) {
+    recognizedDevice.lastSeenAt = new Date();
+  } else {
+    recognizedDevices.push({
+      deviceIdHash,
+      deviceInfo,
+      firstSeenAt: new Date(),
+      lastSeenAt: new Date(),
+    });
+    recognizedDevices.sort((first, second) => second.lastSeenAt - first.lastSeenAt);
+    user.recognizedDevices = recognizedDevices.slice(0, 10);
+  }
+  await user.save({ validateBeforeSave: false });
+
+  if (isNewDevice) {
+    await notificationService.recordNewDeviceLogin({
+      userId: user._id,
+      deviceInfo,
+      deviceIdHash,
+    });
+  }
+
+  // Check if user must change password (first login for admin-created accounts)
+  if (user.mustChangePassword) {
+    // Generate token but mark that password change is required
+    const token = user.generateAuthToken();
+    
+    // Remove password from response
+    user.password = undefined;
+    
+    return res.status(200).json({
+      success: true,
+      message: 'Password change required on first login',
+      mustChangePassword: true,
+      data: {
+        user: {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          isActive: user.isActive,
+          isBlocked: user.isBlocked,
+          mustChangePassword: user.mustChangePassword,
+        },
+        token,
+      },
+    });
+  }
+
+  // Update lastLogin and lastSeen
+  user.lastLogin = new Date();
+  user.lastSeen = new Date();
+  await user.save({ validateBeforeSave: false });
 
   // Generate token
   const token = user.generateAuthToken();
@@ -87,9 +179,15 @@ exports.login = async (req, res, next) => {
   // Remove password from response
   user.password = undefined;
 
+  // Check if user is blocked - they can log in but will have limited access
+  const isBlocked = user.isBlocked || false;
+  
   res.status(200).json({
     success: true,
-    message: 'Login successful',
+    message: isBlocked 
+      ? 'Login successful. Note: Your account has been blocked from Cloud Storage access.' 
+      : 'Login successful',
+    isBlocked,
     data: {
       user,
       token,
@@ -189,6 +287,11 @@ exports.changePassword = async (req, res, next) => {
   user.password = newPassword;
   await user.save();
 
+  await notificationService.recordPasswordChanged({
+    userId: user._id,
+    method: 'authenticated_change',
+  });
+
   res.status(200).json({
     success: true,
     message: 'Password changed successfully',
@@ -217,6 +320,65 @@ const validatePasswordStrength = (password) => {
     return { valid: false, message: 'Password must contain at least one special character (!@#$%^&*...)' };
   }
   return { valid: true };
+};
+
+/**
+ * First-time password change (for admin-created accounts)
+ */
+exports.firstTimePasswordChange = async (req, res, next) => {
+  const { newPassword, confirmPassword } = req.body;
+
+  if (!newPassword || !confirmPassword) {
+    return next(new AppError('Please provide new password and confirm password', 400));
+  }
+
+  if (newPassword !== confirmPassword) {
+    return next(new AppError('Passwords do not match', 400));
+  }
+
+  // Validate new password strength
+  const passwordValidation = validatePasswordStrength(newPassword);
+  if (!passwordValidation.valid) {
+    return next(new AppError(passwordValidation.message, 400));
+  }
+
+  const user = await User.findById(req.userId).select('+password');
+  
+  if (!user) {
+    return next(new AppError('User not found', 404));
+  }
+
+  // Check if user actually needs to change password
+  if (!user.mustChangePassword) {
+    return next(new AppError('Password change not required', 400));
+  }
+
+  // Update password (will be hashed by pre-save hook)
+  user.password = newPassword;
+  user.mustChangePassword = false;
+  user.lastLogin = new Date();
+  user.lastSeen = new Date();
+  await user.save();
+
+  await notificationService.recordPasswordChanged({
+    userId: user._id,
+    method: 'first_time_change',
+  });
+
+  // Generate new token
+  const token = user.generateAuthToken();
+
+  // Remove password from response
+  user.password = undefined;
+
+  res.status(200).json({
+    success: true,
+    message: 'Password changed successfully. You can now access the dashboard.',
+    data: {
+      user,
+      token,
+    },
+  });
 };
 
 /**
@@ -289,6 +451,8 @@ exports.forgotPassword = async (req, res, next) => {
     return next(new AppError('Failed to send password reset email. Please try again later.', 500));
   }
 
+  await notificationService.recordPasswordResetRequested({ userId: user._id });
+
   res.status(200).json(genericResponse);
 };
 
@@ -358,6 +522,8 @@ exports.resetPassword = async (req, res, next) => {
   user.resetToken = undefined;
   user.resetTokenExpiry = undefined;
   await user.save();
+
+  await notificationService.recordPasswordReset({ userId: user._id });
 
   console.log(`Password successfully reset for user: ${user.email}`);
 

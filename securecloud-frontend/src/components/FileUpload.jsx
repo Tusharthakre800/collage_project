@@ -1,10 +1,10 @@
 import { useState, useCallback } from 'react';
-import { Upload, X, CheckCircle, AlertCircle, Loader2 } from 'lucide-react';
+import { Upload, X, CheckCircle, AlertCircle, Loader2, LockKeyhole } from 'lucide-react';
 import { validateFile, formatFileSize } from '../utils/helpers';
 import { filesAPI } from '../services/api';
 import { toast } from 'react-hot-toast';
 
-const FileUpload = ({ onUploadComplete, maxFiles = 1 }) => {
+const FileUpload = ({ onUploadComplete, maxFiles = 1, isBlocked = false }) => {
   const [files, setFiles] = useState([]);
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -96,7 +96,10 @@ const FileUpload = ({ onUploadComplete, maxFiles = 1 }) => {
             error: error.response?.data?.message || 'Upload failed' 
           } : f
         ));
-        toast.error(`${fileItem.file.name}: Upload failed`);
+        // Error toast handled by API interceptor for STORAGE_BLOCKED
+        if (error.response?.data?.code !== 'STORAGE_BLOCKED') {
+          toast.error(`${fileItem.file.name}: Upload failed`);
+        }
       }
     }
 
@@ -118,16 +121,33 @@ const FileUpload = ({ onUploadComplete, maxFiles = 1 }) => {
 
   return (
     <div className="card">
+      {/* Blocked state banner */}
+      {isBlocked && (
+        <div className="relative flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 mb-4" role="alert">
+          <div className="flex-shrink-0 rounded-lg bg-rose-100 p-2 text-rose-600">
+            <LockKeyhole className="h-4 w-4" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h4 className="text-sm font-semibold text-rose-900">Upload Blocked</h4>
+            <p className="mt-0.5 text-sm text-rose-700">
+              Your account has been blocked from Cloud Storage. You cannot upload files.
+            </p>
+          </div>
+        </div>
+      )}
+
       <div 
         className={`border-2 border-dashed rounded-xl p-8 text-center transition-colors ${
-          dragActive 
-            ? 'border-blue-500 bg-blue-50' 
-            : 'border-gray-300 hover:border-gray-400'
+          isBlocked
+            ? 'border-slate-200 bg-slate-50 cursor-not-allowed opacity-60'
+            : dragActive 
+              ? 'border-blue-500 bg-blue-50' 
+              : 'border-gray-300 hover:border-gray-400'
         }`}
-        onDragEnter={handleDrag}
-        onDragLeave={handleDrag}
-        onDragOver={handleDrag}
-        onDrop={handleDrop}
+        onDragEnter={isBlocked ? undefined : handleDrag}
+        onDragLeave={isBlocked ? undefined : handleDrag}
+        onDragOver={isBlocked ? undefined : handleDrag}
+        onDrop={isBlocked ? undefined : handleDrop}
       >
         <input
           type="file"
@@ -136,16 +156,19 @@ const FileUpload = ({ onUploadComplete, maxFiles = 1 }) => {
           onChange={handleFileSelect}
           multiple={maxFiles > 1}
           accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          disabled={isBlocked}
         />
         
-        <label htmlFor="file-upload" className="cursor-pointer">
+        <label htmlFor="file-upload" className={isBlocked ? 'cursor-not-allowed' : 'cursor-pointer'}>
           <div className="w-16 h-16 mx-auto mb-4 bg-blue-100 rounded-full flex items-center justify-center">
             <Upload className="w-8 h-8 text-blue-600" />
           </div>
           <p className="text-lg font-medium text-gray-900 mb-1">
-            {dragActive ? 'Drop files here' : 'Drag & drop files here'}
+            {isBlocked ? 'Upload Blocked' : dragActive ? 'Drop files here' : 'Drag & drop files here'}
           </p>
-          <p className="text-gray-500 mb-4">or click to browse</p>
+          <p className="text-gray-500 mb-4">
+            {isBlocked ? 'Cloud Storage access is blocked for your account' : 'or click to browse'}
+          </p>
           <p className="text-sm text-gray-400">
             Max 10MB • JPEG, PNG, GIF, WebP, PDF, DOC, DOCX, XLS, XLSX, TXT
           </p>
@@ -156,7 +179,7 @@ const FileUpload = ({ onUploadComplete, maxFiles = 1 }) => {
         <div className="p-6 border-t border-gray-100">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-medium text-gray-900">Selected Files</h3>
-            {hasPendingFiles && !uploading && (
+            {hasPendingFiles && !uploading && !isBlocked && (
               <button
                 onClick={uploadFiles}
                 className="btn-primary text-sm"
@@ -164,6 +187,17 @@ const FileUpload = ({ onUploadComplete, maxFiles = 1 }) => {
               >
                 <Upload className="w-4 h-4 mr-2" />
                 Upload All
+              </button>
+            )}
+            {isBlocked && hasPendingFiles && (
+              <button
+                type="button"
+                disabled
+                className="btn-secondary text-sm cursor-not-allowed"
+                title="Upload blocked - Cloud Storage access is blocked"
+              >
+                <LockKeyhole className="w-4 h-4 mr-2" />
+                Upload Blocked
               </button>
             )}
           </div>

@@ -48,14 +48,14 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     const response = await authAPI.login({ email, password });
-    const { user: userData, token: authToken } = response.data.data;
+    const { user: userData, token: authToken, mustChangePassword, isBlocked } = response.data.data;
     
     localStorage.setItem('token', authToken);
     localStorage.setItem('user', JSON.stringify(userData));
     setToken(authToken);
     setUser(userData);
     
-    return userData;
+    return { user: userData, mustChangePassword, isBlocked };
   };
 
   const register = async (name, email, password) => {
@@ -94,6 +94,7 @@ export const AuthProvider = ({ children }) => {
     token,
     loading,
     isAuthenticated: !!token,
+    isBlocked: user?.isBlocked || false,
     login,
     register,
     logout,
