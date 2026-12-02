@@ -1,599 +1,759 @@
-# SecureCloud - Cloud-Based Secure File Storage System
+# SecureCloud
 
-A full-stack MERN application for secure file storage with end-to-end encryption, user authentication, storage quotas, and profile management.
+SecureCloud is a full-stack MERN cloud file-storage application that provides encrypted file uploads, per-user storage quotas, role-based administration, password recovery, support tickets, security notifications, real-time Socket.IO updates, and audit logging.
 
-## 🚀 Features
+<p align="center">
+  <img src="./securecloud-frontend/src/assets/hero.png" alt="SecureCloud logo artwork" width="420">
+</p>
 
-### Backend (Node.js + Express + MongoDB)
+## Table of Contents
 
-#### Authentication & Authorization
-- User registration & login with bcrypt password hashing (12 rounds)
-- JWT token generation & verification (7-day expiry)
-- Protected routes with authentication middleware
-- Logout endpoint (client-side token removal)
-- Duplicate email prevention with unique index
-- Password strength validation (8+ chars, uppercase, lowercase, number)
-- User ownership verification on all operations
-- **Role-based access control**: user, admin, superadmin
-- **Admin verification**: `admin98345@securecloud.local` seeded as superadmin with `isActive: true`, `mustChangePassword: false`
-- **Login API** returns complete user object (role, isActive, mustChangePassword, isBlocked)
-- **Blocked user access control**: Blocked users can log in and access profile but NOT storage operations
+- [Overview](#overview)
+- [Key Features](#key-features)
+- [Technology Stack](#technology-stack)
+- [Architecture](#architecture)
+- [Project Structure](#project-structure)
+- [Prerequisites](#prerequisites)
+- [Backend Setup](#backend-setup)
+- [Frontend Setup](#frontend-setup)
+- [Environment Variables](#environment-variables)
+- [Running the Application](#running-the-application)
+- [Super Admin Setup](#super-admin-setup)
+- [Application Routes](#application-routes)
+- [API Reference](#api-reference)
+- [Data Models](#data-models)
+- [Security](#security)
+- [Storage and Quota Behavior](#storage-and-quota-behavior)
+- [Notifications and Real-Time Updates](#notifications-and-real-time-updates)
+- [Support and Admin Workflows](#support-and-admin-workflows)
+- [Scripts and Commands](#scripts-and-commands)
+- [Production Considerations](#production-considerations)
+- [Troubleshooting](#troubleshooting)
+- [Testing Checklist](#testing-checklist)
+- [License](#license)
 
-#### Password Recovery
-- Forgot password: generates cryptographically secure token (32 bytes)
-- Token hashed with SHA-256 before database storage
-- 15-minute token expiration
-- Reset password: verifies token, validates new password, hashes with bcrypt
-- Token cleanup after successful reset
-- Nodemailer + Gmail SMTP for email delivery
-- Generic responses to prevent email enumeration
-- Rate limiting: 3 requests/hour (forgot), 5 requests/15min (reset)
+## Overview
 
-#### User & Profile Management
-- Get/update profile details (name, email)
-- Profile picture upload (JPG/PNG/WebP, 2MB max)
-- Profile picture removal
-- Change password (requires current password)
-- Profile picture served securely via authenticated endpoint
-- **Blocked users can still access profile/account info**
+The repository contains two applications:
 
-#### Help & Support Tickets
-- Authenticated users can submit support requests for Storage Increase, Upload Problem, Account Problem, Login Problem, or Other
-- Storage requests support 50 MB, 100 MB, 150 MB, or 200 MB options
-- Users can list and view their own tickets; ticket ownership is enforced by the backend
-- Admins can list and view all tickets, reply, and set status to Open, In Progress, Resolved, or Rejected
-- Admins can approve or reject storage requests; approvals update the user's existing additional storage allocation
-- Storage decisions are recorded in the existing audit log system
-- Ticket input is validated, requests are rate limited, and identical submissions are rejected within a 15-minute window
+| Application | Purpose |
+|---|---|
+| `securecloud-backend` | Express API, MongoDB models, authentication, AES-256-GCM encryption, Google Cloud Storage integration, and Socket.IO server |
+| `securecloud-frontend` | React and Vite single-page application for users, administrators, and super administrators |
 
-#### Security Notifications
-- Centralized, authenticated notification history for storage allocation changes, logins from new devices, repeated failed login attempts, password changes/resets, and account blocks/unblocks
-- Failed-login alerts are generated after 5 failed attempts within 15 minutes; device IDs are hashed before being stored
-- Password-change notifications cover regular and first-time changes; reset notifications are created for successfully sent reset requests and completed password resets
-- Account block/unblock alerts are sent when an administrator actually changes the account's status
-- Users can view recent alerts and unread counts, mark notifications individually or all at once, and receive new alerts over the authenticated socket connection
-- Notification APIs are owner-scoped; each user can only read or update their own notifications
-- API: `GET /api/notifications`, `GET /api/notifications/unread-count`, `PATCH /api/notifications/:id/read`, and `PATCH /api/notifications/read-all`
+The backend serves JSON APIs under `/api`, while the frontend communicates with it through Axios and connects to the same origin for Socket.IO notifications.
 
-#### File Management
-- **Upload**: AES-256-GCM encryption, 10MB max, MIME type validation
-- **List**: Pagination, sorting, search, filter by category
-- **Download**: Decrypted on-the-fly, original filename preserved
-- **Delete**: GCS cleanup + database removal + storage decrement
-- **Rename**: Display name only (preserves original filename & GCS object)
-- **File info**: Metadata without encryption details
-- **Storage usage**: Limit, used, remaining, percentage
-- **Storage allocation**: Admin can adjust user storage in 50 MB increments
+## Key Features
 
-#### File Security
-- AES-256-GCM encryption with unique IVs (16 bytes) + auth tags
-- 32-byte encryption key validation at startup
-- Private Google Cloud Storage bucket
-- Uniform bucket-level access (no public ACLs)
-- Secure object naming: `timestamp-uuid.ext`
-- Profile pictures stored unencrypted in separate GCS folder
-- Authorized downloads only (ownership verification)
-- **Blocked users cannot perform any storage operations** (upload, download, delete, rename, list, storage usage)
+### User features
 
-#### Storage Quota (300 MB per user default)
-- Automatic quota assignment on registration (314,572,800 bytes)
-- Atomic quota checks using MongoDB `$expr` operator
-- Automatic storage tracking on upload/delete
-- Rollback on failure (GCS cleanup if DB save fails)
-- Concurrent upload protection via atomic operations
-- Negative storage prevention (schema min: 0)
-- **Admin storage management**: Increase/decrease in 50 MB increments per user
-- **Immediate progress bar updates** after storage changes
+- Register and sign in with email and password
+- Receive a 300 MiB default storage allocation
+- Upload, list, search, filter, sort, rename, download, and delete files
+- Upload AES-256-GCM-encrypted files to a private Google Cloud Storage bucket
+- View storage used, remaining storage, allocation, and usage percentage
+- Change profile details and password
+- Upload or remove a profile picture
+- Request account help or additional storage
+- View support ticket replies and status updates
+- View security notifications and mark alerts as read
+- Receive login, password, storage, block, and security alerts
+- Continue accessing profile and account information when storage access is blocked
 
-#### Database Models
-- **User**: name, email (unique), password (hashed), storageLimit/Used, profilePicture, resetToken/Expiry, role, isActive, mustChangePassword, **isBlocked, blockedAt, blockedBy, blockReason**
-- **File**: owner ref, originalFilename, displayName, objectName (unique), mimeType, size, encryption metadata
-- **SupportTicket**: userId, category, subject, message, requestedStorage, status, adminReply, reviewer and storage decision metadata, timestamps
-- **SecurityNotification**: userId, type, title, message, severity, read state, metadata, timestamp
-- **LoginAttempt**: userId and attempt timestamp with automatic expiration
-- **User recognized devices**: hashed device identifiers and first/last-seen timestamps
-- Indexes: owner+uploadDate, email unique
+### Administrator features
 
-#### Security Middleware
-- Helmet (CSP, security headers)
-- CORS (whitelisted origins + localhost in dev)
-- **Two-tier rate limiting**: 
-  - General APIs: 500 requests/15min per user (admin, users, superadmin endpoints)
-  - Storage/File APIs: 300 requests/hour per user (upload, download, list, delete, rename, storage usage)
-- Body size limits (10MB)
-- Centralized error handling (AppError + catchAsync)
-- NoSQL injection protection (Mongoose validation)
-- Environment validation at startup
-- Graceful shutdown handling
-- **Storage access authorization middleware** (`authorizeStorageAccess`) - blocks storage operations for blocked users
+- View system-wide dashboard statistics
+- Search, filter, and paginate users
+- Change user account status and role
+- Block or unblock users with an optional reason
+- Increase or decrease a user's additional storage allocation
+- Review audit logs
+- Review support tickets
+- Reply to tickets and change ticket status
+- Approve or reject storage-increase requests
+- Create, update, and manage administrator accounts from the super-admin area
 
-#### Admin Panel Features
-- Dashboard with system stats
-- User management (list, search, filter, sort, pagination)
-- User status toggle (active/inactive)
-- User role assignment (user/admin)
-- **User blocking/unblocking** with reason
-- Storage allocation management (50 MB increments)
-- Audit logs (paginated, filterable)
-- **Support Requests**: ticket inbox, replies, status updates, and storage request decisions
-- **Superadmin-only admin management**
-- **Removed**: Online Now card, Online Users button, Server icon, Online/Offline indicators
+### Security and platform features
 
----
+- bcrypt password hashing with 12 rounds
+- JWT authentication with a seven-day token lifetime
+- Password reset tokens hashed with SHA-256
+- Password reset email delivery through Gmail SMTP
+- AES-256-GCM encryption with a unique 16-byte IV and 16-byte authentication tag per file
+- Ownership checks for files and user-specific records
+- Helmet security headers and restricted CORS origins
+- Separate general, storage, authentication, profile, upload, and download rate limits
+- Centralized Express error handling
+- Real-time security notifications with Socket.IO
+- Account blocking enforced by backend middleware
+- MongoDB atomic storage checks and rollback behavior
+- Role-based routes in both frontend and backend
 
-### Frontend (React 19 + Vite + Tailwind CSS v4)
-
-#### Pages
-- **Login** (`/login`) - Email/password, show/hide password, "Forgot password?" link, **role-based redirection**
-- **Register** (`/register`) - Name, email, password, confirm password, strength indicator
-- **Forgot Password** (`/forgot-password`) - Email input, validation, success state
-- **Reset Password** (`/reset-password/:token`) - New password + confirm, strength indicator
-- **Dashboard** (`/dashboard`) - Stats cards, quick upload, recent files, category breakdown, storage indicator, **blocked user banner**
-- **My Support Requests** - Ticket status and admin replies on the user dashboard; users submit tickets from **Help / Support** in the navbar
-- **Notification History** (`/notifications`) - Security alerts with severity/read indicators and a Mark All as Read action; the navbar bell shows unread count and recent alerts
-- **Files** (`/files`) - File upload, search, filter, sort, download, delete, rename, **blocked user banner**
-- **Profile** (`/profile`) - Profile info, change password, profile picture upload/remove
-- **Admin Dashboard** (`/admin/dashboard`) - System stats, **AdminLayout**
-- **Admin Support Requests** (`/admin/support`) - Search/filter tickets, reply, update status, approve/reject storage increase requests
-- **Admin Users** (`/admin/users`) - User management table, **block/unblock users**, storage allocation
-- **Admin Storage** (`/admin/storage`) - Storage management
-- **Admin Audit Logs** (`/admin/audit-logs`) - Audit log viewer
-
-#### Components
-- **Layout** - Sidebar navigation, responsive design
-- **Navbar** - User dropdown with profile picture/avatar
-- **SupportTicketModal** - Submit support requests and review recent ticket statuses and admin replies
-- **Avatar** - Profile picture with initials fallback, multiple sizes
-- **FileUpload** - Drag & drop, progress bar, validation, **disabled for blocked users**
-- **FileList** - Grid view, search, category filter, sort, actions menu, **actions disabled for blocked users**
-- **StatCard** - Dashboard statistics display
-- **EmptyState** - Reusable empty states (dashboard, search, no files)
-- **ProtectedRoute** - Redirects unauthenticated users, **redirects admins from user routes**
-- **AdminProtectedRoute** - Protects admin routes (admin/superadmin only)
-- **PublicRoute** - Redirects authenticated users from auth pages
-
-#### Features
-- JWT authentication via Axios interceptors
-- Automatic token refresh handling
-- Toast notifications (success/error) with **duplicate prevention via toastId**
-- **Centralized blocked-user notification** - Single toast for multiple simultaneous STORAGE_BLOCKED errors
-- Loading states on all async operations
-- Form validation with inline errors
-- Password visibility toggles
-- Responsive design (mobile-first)
-- Consistent design system (CSS variables + Tailwind utilities)
-- Support ticket status and reply visibility; dashboard ticket list is fixed-height with internal scrolling
-- **Blocked user UI**: Banners on Dashboard/Files, disabled upload/download/rename/delete, lock icons
-
-#### Blocked User Experience
-- Can log in successfully
-- Can access Profile page
-- **Cannot access storage features**: Dashboard shows banner, Files page shows banner
-- **FileUpload**: Drag-drop disabled, file input disabled, "Upload Blocked" button
-- **FileList**: Download/rename/delete disabled with lock icons, blocked banner
-- **Single toast notification** regardless of how many API calls fail simultaneously (React Hot Toast `toastId` deduplication)
-
----
-
-### Admin & Superadmin Features
-
-#### Admin Routes (use AdminLayout)
-- `/admin/dashboard` - System overview stats
-- `/admin/support` - Review and manage support tickets
-- `/admin/users` - User management with blocking, role change, storage allocation
-- `/admin/storage` - Storage management
-- `/admin/audit-logs` - System audit logs
-
-#### Superadmin Routes (use AdminLayout)
-- `/superadmin/profile` - Superadmin profile
-- `/superadmin/admins` - Admin management (create, status, delete, reset password)
-
-#### Role-Based Redirection (Login)
-1. `mustChangePassword === true` → Password change page
-2. `role === "superadmin" || role === "admin"` → `/admin/dashboard`
-3. `role === "user"` → `/dashboard`
-4. **Admins never redirected to user routes** (`/dashboard`, `/files`)
-
-#### Protected Route Logic
-- `/admin/*` → AdminProtectedRoute (admin/superadmin only)
-- `/dashboard`, `/files`, `/profile` → ProtectedRoute (users only, admins redirected to `/admin/dashboard`)
-
----
-
-## 🛠 Tech Stack
+## Technology Stack
 
 ### Backend
-- **Runtime**: Node.js 18+
-- **Framework**: Express.js 5
-- **Database**: MongoDB + Mongoose ODM
-- **Storage**: Google Cloud Storage (@google-cloud/storage)
-- **Authentication**: jsonwebtoken + bcryptjs
-- **Encryption**: Node.js crypto (AES-256-GCM)
-- **Email**: Nodemailer (Gmail SMTP)
-- **Security**: helmet, cors, express-rate-limit
-- **Validation**: Mongoose schema + custom middleware
-- **Dev Tools**: nodemon
+
+| Technology | Use |
+|---|---|
+| Node.js | Server runtime |
+| Express 5 | HTTP API framework |
+| MongoDB and Mongoose 9 | Database and schemas |
+| JSON Web Token | Bearer authentication |
+| bcryptjs | Password hashing |
+| AES-256-GCM / Node `crypto` | File encryption |
+| Google Cloud Storage | Private file and profile-picture storage |
+| Multer | Multipart file uploads |
+| Nodemailer | Password-reset email |
+| Socket.IO | Real-time notification delivery and heartbeats |
+| Helmet | Security headers |
+| CORS | Cross-origin request policy |
+| express-rate-limit | API abuse protection |
 
 ### Frontend
-- **Framework**: React 19
-- **Build Tool**: Vite 8
-- **Styling**: Tailwind CSS v4 (PostCSS)
-- **Routing**: React Router v7
-- **HTTP Client**: Axios (with interceptors)
-- **Icons**: Lucide React
-- **Notifications**: React Hot Toast (with toastId deduplication)
-- **Dev Tools**: ESLint, Prettier
 
----
+| Technology | Use |
+|---|---|
+| React 19 | UI library |
+| React Router DOM 7 | Client-side routing |
+| Vite 8 | Development server and production bundler |
+| Tailwind CSS 4 | Utility-first styling |
+| PostCSS | CSS processing |
+| Axios | HTTP API client |
+| Socket.IO Client | Real-time notifications |
+| React Hot Toast | Success and error notifications |
+| Lucide React | Interface icons |
+| Oxlint | JavaScript/React linting |
 
-## 📁 Project Structure
+## Architecture
 
+```text
+Browser
+  |
+  | HTTP/JSON (JWT Bearer token)
+  v
+React/Vite frontend <----> Express API
+  |                           |
+  | Socket.IO                |-- MongoDB (Mongoose)
+  |                           |-- Google Cloud Storage
+  +---------------------------|-- Nodemailer / SMTP
 ```
-securecloud-project/
+
+Authentication information is stored in browser `localStorage` as a JWT and serialized user object. Axios adds the JWT to protected API requests. The Socket.IO client derives its server URL from `VITE_API_URL` and authenticates with the same JWT.
+
+## Project Structure
+
+```text
+collage_project/
+├── README.md
 ├── securecloud-backend/
 │   ├── config/
-│   │   ├── db.js              # MongoDB connection
-│   │   └── storage.js         # GCS initialization
+│   │   ├── db.js                 # MongoDB connection
+│   │   └── storage.js            # Google Cloud Storage initialization
 │   ├── controllers/
-│   │   ├── authController.js  # Auth + password reset + blocked user login
-│   │   ├── fileController.js  # File CRUD + storage
-│   │   ├── userController.js  # Profile + profile picture
-│   │   ├── adminController.js # Admin user management, blocking, storage
-│   │   └── supportController.js # User tickets and admin support actions
+│   │   ├── adminController.js
+│   │   ├── authController.js
+│   │   ├── fileController.js
+│   │   ├── notificationController.js
+│   │   ├── superAdminController.js
+│   │   ├── supportController.js
+│   │   └── userController.js
 │   ├── middleware/
-│   │   ├── auth.js            # JWT auth + authorizeStorageAccess + authorizeAdmin/superadmin
-│   │   ├── errorHandler.js    # Centralized error handling (fixed catchAsync)
-│   │   └── rateLimiter.js     # Two-tier: general (500/15min) + storage (300/hour)
+│   │   ├── auth.js               # JWT and role/storage authorization
+│   │   ├── errorHandler.js       # Centralized error handling
+│   │   └── rateLimiter.js
 │   ├── models/
-│   │   ├── User.js            # User schema with isBlocked, blockedAt, blockedBy, blockReason
-│   │   ├── File.js            # File schema
-│   │   └── SupportTicket.js   # Support ticket schema and indexes
+│   │   ├── AuditLog.js
+│   │   ├── File.js
+│   │   ├── LoginAttempt.js
+│   │   ├── SecurityNotification.js
+│   │   ├── SupportTicket.js
+│   │   └── User.js
 │   ├── routes/
-│   │   ├── authRoutes.js      # /api/auth/*
-│   │   ├── fileRoutes.js      # /api/files/* (with authorizeStorageAccess middleware)
-│   │   ├── userRoutes.js      # /api/users/*
-│   │   ├── supportRoutes.js   # /api/support/* (authenticated user tickets)
-│   │   ├── adminRoutes.js     # /api/admin/* (fixed 404 for /users)
-│   │   └── superAdminRoutes.js # /api/superadmin/*
-│   ├── services/
-│   │   ├── emailService.js    # Nodemailer setup
-│   │   └── storageService.js  # GCS operations
-│   ├── utils/
-│   │   └── encryption.js      # AES-256-GCM encrypt/decrypt
+│   │   ├── adminRoutes.js
+│   │   ├── authRoutes.js
+│   │   ├── fileRoutes.js
+│   │   ├── notificationRoutes.js
+│   │   ├── superAdminRoutes.js
+│   │   ├── supportRoutes.js
+│   │   └── userRoutes.js
 │   ├── scripts/
+│   │   ├── createSuperAdmin.js
 │   │   └── migrateStorageQuota.js
-│   ├── .env                   # Environment variables
-│   ├── server.js              # Express app entry point (route mounting)
+│   ├── services/
+│   │   ├── emailService.js
+│   │   ├── notificationService.js
+│   │   ├── socketService.js
+│   │   └── storageService.js
+│   ├── utils/encryption.js
+│   ├── server.js
 │   └── package.json
-│
 └── securecloud-frontend/
+    ├── public/
     ├── src/
+    │   ├── assets/
     │   ├── components/
-    │   │   ├── AdminLayout.jsx        # Admin navigation (no online features)
-    │   │   ├── SupportTicketModal.jsx # User ticket submission and recent tickets
-    │   │   ├── Avatar.jsx
-    │   │   ├── EmptyState.jsx
-    │   │   ├── FileList.jsx           # Blocked user: disabled actions
-    │   │   ├── FileUpload.jsx         # Blocked user: disabled upload
-    │   │   ├── Layout.jsx             # User layout
-    │   │   ├── Navbar.jsx
-    │   │   ├── ProtectedRoute.jsx     # Redirects admins from user routes
-    │   │   ├── AdminProtectedRoute.jsx # Protects admin routes
-    │   │   └── StatCard.jsx
     │   ├── context/
-    │   │   ├── AuthContext.jsx        # Stores complete user (role, isBlocked, etc.)
-    │   │   └── SocketContext.jsx      # Fixed Socket.IO URL (no /api)
     │   ├── pages/
-    │   │   ├── Dashboard.jsx          # Blocked banner, conditional upload
-    │   │   ├── Files.jsx              # Blocked banner, passes isBlocked to components
-    │   │   ├── Login.jsx              # Role-based redirection
-    │   │   ├── Profile.jsx
-    │   │   ├── Register.jsx
-    │   │   ├── ForgotPassword.jsx
-    │   │   ├── ResetPassword.jsx
-    │   │   ├── AdminDashboard.jsx
-    │   │   ├── SupportRequests.jsx    # Admin ticket inbox and actions
-    │   │   ├── AdminUsers.jsx         # Block/unblock, storage allocation (50MB)
-    │   │   ├── AdminStorage.jsx
-    │   │   ├── AdminAuditLogs.jsx
-    │   │   ├── SuperAdminProfile.jsx
-    │   │   └── SuperAdminAdmins.jsx
-    │   ├── services/
-    │   │   └── api.js                 # Axios + interceptors (STORAGE_BLOCKED toastId deduplication)
-    │   ├── utils/
-    │   │   └── helpers.js             # Formatters, validators
-    │   ├── App.jsx                    # Routes + providers (no online users route)
-    │   ├── main.jsx                   # Entry point
-    │   └── index.css                  # Tailwind + design system
+    │   ├── services/api.js
+    │   ├── utils/helpers.js
+    │   ├── App.jsx
+    │   └── main.jsx
     ├── index.html
-    ├── package.json
     ├── vite.config.js
-    └── postcss.config.js
+    ├── postcss.config.js
+    └── package.json
 ```
 
----
+## Prerequisites
 
-## ⚙️ Setup & Installation
+- Node.js 18 or newer
+- npm
+- MongoDB Community Server or MongoDB Atlas
+- A Google Cloud project with Cloud Storage enabled
+- A GCS bucket
+- Google Application Default Credentials for local GCS access
+- A Gmail account and app password for password-reset email
+- Windows PowerShell or a compatible terminal
 
-### Prerequisites
-- Node.js 18+
-- MongoDB (local or Atlas)
-- Google Cloud Project with Storage API enabled
-- Gmail account with App Password (for emails)
+## Backend Setup
 
-### Backend Setup
-
-```bash
-cd securecloud-backend
-
-# Install dependencies
+```powershell
+cd .\securecloud-backend
 npm install
+Copy-Item .env.example .env
+```
 
-# Configure environment variables
-cp .env.example .env
-# Edit .env with your credentials:
-# PORT=5000
-# MONGODB_URI=mongodb://127.0.0.1:27017/securecloud
-# GCP_PROJECT_ID=your-project-id
-# GCS_BUCKET_NAME=your-bucket-name
-# JWT_SECRET=your-32-char-secret
-# ENCRYPTION_KEY=your-32-char-key
-# EMAIL_USER=your@gmail.com
-# EMAIL_PASS=your-app-password
-# EMAIL_FROM=SecureCloud <your@gmail.com>
-# FRONTEND_URL=http://localhost:5173
+If `.env.example` is not present, create `.env` manually and configure every required variable listed below.
 
-# Authenticate with GCP (for local development)
+For Google Cloud local authentication:
+
+```powershell
 gcloud auth application-default login
+```
 
-# Run migration for existing users
-node scripts/migrateStorageQuota.js
+Connect the backend to MongoDB and a GCS bucket before starting it:
 
-# Start development server
+```powershell
 npm run dev
 ```
 
-### Frontend Setup
+The backend starts on `http://localhost:5000` by default. Verify it with:
 
-```bash
-cd securecloud-frontend
+```powershell
+curl http://localhost:5000/api/health
+```
 
-# Install dependencies
+## Frontend Setup
+
+```powershell
+cd .\securecloud-frontend
 npm install
-
-# Start development server
+Copy-Item .env.example .env
 npm run dev
 ```
 
----
+The Vite development server normally runs at `http://localhost:5173`.
 
-## 🔐 Environment Variables
+The frontend `.env` file should contain:
 
-### Backend (.env)
-| Variable | Description | Required |
-|----------|-------------|----------|
-| PORT | Server port (default: 5000) | Yes |
-| MONGODB_URI | MongoDB connection string | Yes |
-| GCP_PROJECT_ID | Google Cloud Project ID | Yes |
-| GCS_BUCKET_NAME | GCS bucket name | Yes |
-| JWT_SECRET | JWT signing secret (min 32 chars) | Yes |
-| ENCRYPTION_KEY | AES-256 key (exactly 32 bytes UTF-8) | Yes |
-| EMAIL_HOST | SMTP host (smtp.gmail.com) | Yes |
-| EMAIL_PORT | SMTP port (587) | Yes |
-| EMAIL_USER | Gmail address | Yes |
-| EMAIL_PASS | Gmail App Password | Yes |
-| EMAIL_FROM | Sender name + email | Yes |
-| FRONTEND_URL | Frontend URL for CORS & reset links | Yes |
-| NODE_ENV | development/production | No |
+```dotenv
+VITE_API_URL=http://localhost:5000/api
+```
 
----
+## Environment Variables
 
-## 📡 API Endpoints
+### Required backend variables
 
-### Authentication (`/api/auth`)
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|--------|
-| POST | `/register` | Register new user | Public |
-| POST | `/login` | Login user (returns role, isActive, mustChangePassword, isBlocked) | Public |
-| GET | `/me` | Get current user | Private |
-| PATCH | `/me` | Update profile | Private |
-| PATCH | `/change-password` | Change password | Private |
-| POST | `/logout` | Logout | Private |
-| POST | `/forgot-password` | Request reset email | Public |
-| POST | `/reset-password/:token` | Reset password | Public |
+| Variable | Purpose |
+|---|---|
+| `PORT` | Express HTTP port. Defaults to `5000` but is validated as configured |
+| `MONGODB_URI` | MongoDB connection URI |
+| `GCP_PROJECT_ID` | Google Cloud project ID |
+| `GCS_BUCKET_NAME` | Google Cloud Storage bucket name |
+| `JWT_SECRET` | JWT signing secret; must be at least 32 characters |
+| `ENCRYPTION_KEY` | Exactly 32 UTF-8 bytes used as the AES-256-GCM key |
+| `SUPERADMIN_PASSWORD` | Password used by the super-admin seed script |
 
-### Files (`/api/files`) - **Blocked users get 403 STORAGE_BLOCKED**
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|--------|
-| POST | `/` | Upload file | Private |
-| GET | `/` | List files (paginated) | Private |
-| GET | `/storage/usage` | Get storage quota | Private |
-| GET | `/:id` | Get file info | Private |
-| GET | `/:id/download` | Download file | Private |
-| PATCH | `/:id/rename` | Rename file (displayName) | Private |
-| DELETE | `/:id` | Delete file | Private |
+### Optional or integration variables
 
-### Users (`/api/users`)
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|--------|
-| GET | `/profile` | Get user profile | Private |
-| GET | `/profile-picture` | Get profile picture image | Private |
-| POST | `/profile-picture` | Upload profile picture | Private |
-| DELETE | `/profile-picture` | Remove profile picture | Private |
-| GET | `/storage-info` | Get storage info (admin) | Private (admin) |
+| Variable | Purpose |
+|---|---|
+| `NODE_ENV` | `development` or `production` |
+| `FRONTEND_URL` | Allowed frontend origin and password-reset base URL |
+| `EMAIL_HOST` | SMTP host, commonly `smtp.gmail.com` |
+| `EMAIL_PORT` | SMTP port, commonly `587` |
+| `EMAIL_USER` | SMTP/Gmail account |
+| `EMAIL_PASS` | Gmail app password |
+| `EMAIL_FROM` | Sender name and address |
 
-### Support (`/api/support`) - **Authenticated users**
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|--------|
-| POST | `/` | Create support ticket | Private |
-| GET | `/` | List the current user's tickets | Private |
-| GET | `/:id` | View a ticket owned by the current user | Private (owner only) |
+Example structure only; never commit real credentials:
 
-### Admin (`/api/admin`) - **Admin/Superadmin only**
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|--------|
-| GET | `/dashboard` | Get admin dashboard stats | Admin |
-| GET | `/users` | List users (paginated, searchable) | Admin |
-| GET | `/users/:id` | Get user details | Admin |
-| PATCH | `/users/:id/status` | Toggle user active/inactive | Admin |
-| PATCH | `/users/:id/role` | Change user role | Admin |
-| PATCH | `/users/:id/storage` | Adjust user storage (50 MB increments) | Admin |
-| POST | `/users/:id/block` | Block user with reason | Admin |
-| POST | `/users/:id/unblock` | Unblock user | Admin |
-| GET | `/audit-logs` | Get audit logs | Admin |
-| GET | `/support` | List support tickets with user details | Admin |
-| GET | `/support/:id` | View ticket details | Admin |
-| PATCH | `/support/:id/reply` | Reply to a user ticket | Admin |
-| PATCH | `/support/:id/status` | Set status to open, in_progress, resolved, or rejected | Admin |
-| PATCH | `/support/:id/storage` | Approve or reject a storage increase request | Admin |
+```dotenv
+PORT=5000
+MONGODB_URI=mongodb://127.0.0.1:27017/securecloud
+GCP_PROJECT_ID=your-gcp-project-id
+GCS_BUCKET_NAME=your-private-bucket
+JWT_SECRET=replace-with-a-random-secret-at-least-32-characters
+ENCRYPTION_KEY=replace-with-exactly-32-characters!!
+SUPERADMIN_PASSWORD=ReplaceWithStrongPassword123!
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=587
+EMAIL_USER=you@example.com
+EMAIL_PASS=your-gmail-app-password
+EMAIL_FROM=SecureCloud <you@example.com>
+FRONTEND_URL=http://localhost:5173
+NODE_ENV=development
+```
 
-### Super Admin (`/api/superadmin`) - **Superadmin only**
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|--------|
-| GET | `/profile` | Get superadmin profile | Superadmin |
-| GET | `/admins` | List admins | Superadmin |
-| POST | `/admins` | Create admin | Superadmin |
-| GET | `/admins/:id` | Get admin details | Superadmin |
-| PATCH | `/admins/:id/status` | Toggle admin status | Superadmin |
-| DELETE | `/admins/:id` | Delete admin | Superadmin |
-| POST | `/admins/:id/reset-password` | Reset admin password | Superadmin |
+> Security: rotate every real secret already placed in a tracked or shared `.env` file. Application Default Credentials, service-account keys, Gmail app passwords, JWT secrets, and encryption keys must not be committed to Git.
 
----
+## Running the Application
 
-## 🔒 Security Features
+Run the backend and frontend in separate terminals.
 
-- **Encryption at Rest**: All files encrypted with AES-256-GCM before GCS upload
-- **Unique IVs**: Each file gets a unique 16-byte initialization vector
-- **Auth Tags**: 16-byte authentication tags prevent tampering
-- **Private Storage**: GCS bucket uses uniform bucket-level access (no public URLs)
-- **JWT Security**: HttpOnly-compatible, 7-day expiry, secure verification
-- **Password Security**: bcrypt 12 rounds, strength validation
-- **Rate Limiting**: Two-tier - per-user general (500/15min) + per-user storage (300/hour)
-- **Support Ticket Rate Limiting**: 50 requests/hour per authenticated user
-- **CORS**: Strict origin validation
-- **Input Validation**: Mongoose schemas + custom middleware
-- **Error Handling**: No stack traces in production
-- **Token Hashing**: Reset tokens stored as SHA-256 hashes
-- **Email Enumeration Protection**: Generic responses
-- **Blocked User Enforcement**: Backend middleware blocks ALL storage endpoints for blocked users
-- **Centralized Error Handling**: Axios interceptor handles STORAGE_BLOCKED globally with toastId deduplication
-- **Support Ticket Authorization**: Users can only view their own tickets; administrative actions require an admin role
+```powershell
+# Terminal 1
+cd .\securecloud-backend
+npm run dev
+```
 
----
+```powershell
+# Terminal 2
+cd .\securecloud-frontend
+npm run dev
+```
 
-## 🎨 Design System (Frontend)
+Open `http://localhost:5173`.
 
-### Colors
-- Primary: Blue scale (50-900) - `--color-primary-*`
-- Semantic: Success (emerald), Warning (amber), Error (red)
+For frontend-only production output:
 
-### Components (CSS Classes)
-- `.btn-primary`, `.btn-secondary`, `.btn-ghost`, `.btn-danger`
-- `.input`, `.input-error`
-- `.card`, `.card-header`, `.card-body`, `.card-footer`
-- `.badge`, `.badge-primary`, `.badge-success`, `.badge-warning`, `.badge-danger`
-- `.drop-zone`, `.drop-zone-active`
-- `.modal`, `.modal-overlay`, `.modal-header`, `.modal-body`, `.modal-footer`
-- `.table`, `.alert`, `.tooltip`, `.skeleton`
+```powershell
+cd .\securecloud-frontend
+npm run build
+npm run preview
+```
 
-### Animations
-- `.animate-fade-in`, `.animate-slide-up`, `.animate-scale-in`
-- `.animate-float`, `.animate-pulse-ring`
-- Respects `prefers-reduced-motion`
+For a production backend process:
 
----
+```powershell
+cd .\securecloud-backend
+npm start
+```
 
-## 🧪 Testing Checklist
+## Super Admin Setup
+
+Configure `SUPERADMIN_PASSWORD` in `securecloud-backend/.env`, then run:
+
+```powershell
+cd .\securecloud-backend
+npm run create:superadmin
+```
+
+The seed script creates or verifies:
+
+- Name: `admin98345`
+- Email: `admin98345@securecloud.local`
+- Role: `superadmin`
+- Active: `true`
+- Blocked: `false`
+- `mustChangePassword`: `false`
+
+Running the script again reports that the account exists and does not overwrite it.
+
+## Application Routes
+
+### Public frontend routes
+
+| Route | Page |
+|---|---|
+| `/login` | Sign in |
+| `/register` | Create account |
+| `/forgot-password` | Request a reset email |
+| `/reset-password/:token` | Choose a new password |
+
+### Regular-user routes
+
+| Route | Page |
+|---|---|
+| `/dashboard` | Storage overview and recent files |
+| `/files` | File upload and file management |
+| `/profile` | Profile details and password/profile-picture settings |
+| `/notifications` | Security notification history |
+| `/first-time-password-change` | First-login password replacement for admin-created accounts |
+
+### Administrator routes
+
+| Route | Page |
+|---|---|
+| `/admin/dashboard` | System statistics |
+| `/admin/users` | User status, role, blocking, and storage management |
+| `/admin/storage` | Storage allocation management |
+| `/admin/support` | Support-ticket review |
+| `/admin/audit-logs` | Audit-log viewer |
+| `/admin/administrators` | Super-admin-only administrator management |
+
+Administrators and super administrators are redirected away from regular-user routes. Admin-created accounts that require a first password change are sent to `/first-time-password-change`.
+
+## API Reference
+
+All API paths below are relative to `http://localhost:5000` unless deployed elsewhere.
+
+### Health
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/health` | Server status, timestamp, and uptime |
+
+### Authentication
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/auth/register` | Register a user |
+| `POST` | `/api/auth/login` | Sign in and receive a JWT |
+| `GET` | `/api/auth/me` | Get the current user |
+| `PATCH` | `/api/auth/me` | Update current profile fields |
+| `PATCH` | `/api/auth/change-password` | Change password using the current password |
+| `POST` | `/api/auth/first-time-password-change` | Replace a forced first-login password |
+| `POST` | `/api/auth/logout` | Logout endpoint |
+| `POST` | `/api/auth/forgot-password` | Request a reset email |
+| `POST` | `/api/auth/reset-password/:token` | Reset password using a valid token |
+
+### Files
+
+All file routes require authentication and `authorizeStorageAccess`. Blocked users receive `403` with `code: "STORAGE_BLOCKED"`.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/files` | Upload a file with form field `file` |
+| `GET` | `/api/files` | List, paginate, search, filter, and sort files |
+| `GET` | `/api/files/storage/usage` | Get storage-limit and usage values |
+| `GET` | `/api/files/:id` | Get file metadata |
+| `GET` | `/api/files/:id/download` | Download and decrypt a file |
+| `PATCH` | `/api/files/:id/rename` | Change a file's display name |
+| `DELETE` | `/api/files/:id` | Delete file from GCS and MongoDB |
+
+The file route order in the server protects `/storage/usage` from being interpreted as a file ID.
+
+### Profile
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/users/profile` | Get profile information |
+| `GET` | `/api/users/profile-picture` | Get the authenticated user's profile picture |
+| `POST` | `/api/users/profile-picture` | Upload a profile picture |
+| `DELETE` | `/api/users/profile-picture` | Remove a profile picture |
+| `GET` | `/api/admin/user/storage-info` | Get current storage information from the admin controller |
+
+### Support tickets
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/support` | Create a support ticket |
+| `GET` | `/api/support` | List the current user's tickets |
+| `GET` | `/api/support/:id` | Get one of the current user's tickets |
+
+### Security notifications
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/notifications` | List recent notifications |
+| `GET` | `/api/notifications/unread-count` | Get unread notification count |
+| `PATCH` | `/api/notifications/:id/read` | Mark one notification as read |
+| `PATCH` | `/api/notifications/read-all` | Mark all notifications as read |
+
+### Administration
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/admin/dashboard` | Dashboard statistics |
+| `GET` | `/api/admin/users` | Paginated/filterable users |
+| `GET` | `/api/admin/users/:id` | User details |
+| `PATCH` | `/api/admin/users/:id/status` | Block or unblock a user |
+| `PATCH` | `/api/admin/users/:id/role` | Change a user's role |
+| `PATCH` | `/api/admin/users/:id/storage` | Adjust additional storage |
+| `GET` | `/api/admin/audit-logs` | Paginated audit logs |
+| `GET` | `/api/admin/support` | All support tickets |
+| `GET` | `/api/admin/support/:id` | One support ticket |
+| `PATCH` | `/api/admin/support/:id/reply` | Reply to a ticket |
+| `PATCH` | `/api/admin/support/:id/status` | Update ticket status |
+| `PATCH` | `/api/admin/support/:id/storage` | Approve or reject storage |
+| `GET` | `/api/admin/online-users` | Online/active-user data |
+
+### Super administrator
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/superadmin/profile` | Super-admin profile |
+| `GET` | `/api/superadmin/admins` | List administrator accounts |
+| `POST` | `/api/superadmin/admins` | Create an administrator |
+| `GET` | `/api/superadmin/admins/:id` | Administrator details |
+| `PATCH` | `/api/superadmin/admins/:id/status` | Change administrator status |
+| `DELETE` | `/api/superadmin/admins/:id` | Delete an administrator |
+| `POST` | `/api/superadmin/admins/:id/reset-password` | Reset an administrator password |
+
+## Data Models
+
+| Model | Important fields |
+|---|---|
+| `User` | Name, email, password, role, active/blocked flags, block metadata, storage limit/usage/additional storage, profile picture, reset fields, recognized devices, active sessions |
+| `File` | Owner, original and display names, GCS object name, MIME type, size, encryption IV/auth tag/algorithm, upload date |
+| `SupportTicket` | User, category, subject, message, requested storage, status, admin reply, reviewer, decision metadata |
+| `SecurityNotification` | User, type, title, message, severity, read state, metadata |
+| `AuditLog` | Administrator, action, target user, details, timestamp |
+| `LoginAttempt` | User, attempt timestamp, automatic TTL expiration |
+
+The default user storage limit is `300 * 1024 * 1024` bytes (300 MiB). Additional storage is limited to 200 MiB, making 500 MiB the current maximum total allocation.
+
+## Security
+
+### File encryption
+
+- Algorithm: AES-256-GCM
+- Encryption key: exact 32 bytes from `ENCRYPTION_KEY`
+- Initialization vector: random 16 bytes per upload
+- Authentication tag: 16 bytes
+- GCS object names use a timestamp and UUID
+- Renaming changes only the display name
+- Original filenames are retained in MongoDB
+- Downloads stream through decryption and verify GCM integrity
+
+### Authentication
+
+- Passwords are hashed with bcrypt using 12 salt rounds
+- JWTs expire after seven days
+- Password reset tokens are random 32-byte values
+- Only the SHA-256 hash of a reset token is stored
+- Reset tokens expire after 15 minutes
+- Generic reset responses reduce email-enumeration risk
+- Password reuse prevention/history behavior is included in the user model
+
+### HTTP and API security
+
+- Helmet sets security headers
+- CORS allows configured and approved localhost origins
+- JSON and URL-encoded request bodies are limited to 10 MB
+- Multer limits uploads to 10 MB
+- File MIME types are validated
+- Centralized error middleware avoids exposing internal details
+- Unauthenticated and unauthorized operations receive explicit 401/403 responses
+- Blocked users can access profile and account APIs but cannot access file storage APIs
+
+### Blocked user behavior
+
+A blocked user:
+
+- Can sign in
+- Can access profile/account pages
+- Cannot upload, list, download, rename, or delete files
+- Receives a clear blocked banner in the dashboard and file UI
+- Receives the duplicate-safe `STORAGE_BLOCKED` toast through the Axios interceptor
+
+## Storage and Quota Behavior
+
+- Regular users receive 300 MiB on registration
+- Storage usage is recorded as bytes
+- Upload quota checks are performed atomically
+- Storage usage increases after successful upload
+- Storage usage decreases after successful deletion
+- GCS cleanup is attempted if a database save fails
+- Negative storage values are prevented
+- Administrators can adjust additional storage in 50-MiB increments
+- Maximum additional storage is 200 MiB
+- Maximum total allocation is 500 MiB
+
+### Rate limits
+
+The implemented limits include:
+
+| Scope | Limit |
+|---|---|
+| General user/admin/super-admin APIs | 500 requests per 15 minutes per user |
+| Combined file/storage APIs | 300 requests per hour per user |
+| Upload | 50 requests per hour per user |
+| Download | 200 requests per hour per user |
+| File list | 300 requests per hour per user |
+| Delete | 100 requests per hour per user |
+| Login | 10 attempts per 15 minutes per IP |
+| Registration | 5 attempts per hour per IP |
+| Forgot password | 3 requests per hour per IP |
+| Reset password | 5 requests per 15 minutes per IP |
+
+## Notifications and Real-Time Updates
+
+The application creates security notifications for events such as:
+
+- Storage allocation changes
+- Login from a new or recognized device
+- Repeated failed login attempts
+- Password changes and password resets
+- Password-reset requests
+- Account blocks and unblocks
+- First-time password changes
+
+Notifications support:
+
+- Unread counts
+- Per-notification read state
+- Mark one notification as read
+- Mark all notifications as read
+- Severity/type metadata
+- Socket.IO delivery
+- 30-second heartbeat updates
+
+The frontend notification bell and notification history page consume the authenticated notification APIs.
+
+## Support and Admin Workflows
+
+Support ticket categories include:
+
+- Storage Increase
+- Upload Problem
+- Account Problem
+- Login Problem
+- Other
+
+A storage-increase ticket can request 50, 100, 150, or 200 MiB. Administrators can:
+
+- List and filter tickets
+- Open ticket details
+- Add a reply
+- Change status to open, in-progress, resolved, or rejected
+- Approve or reject a storage request
+- Record approval/rejection activity in the audit log
+
+Ticket submissions are authenticated and duplicate submissions within 15 minutes are rejected.
+
+## Scripts and Commands
 
 ### Backend
-- [ ] Register new user → JWT returned, storage quota assigned
-- [ ] Login → JWT returned, user data included (role, isActive, mustChangePassword, isBlocked)
-- [ ] Duplicate email → 400 error
-- [ ] Invalid credentials → 401 error
-- [ ] Forgot password (existing email) → 200 + email sent
-- [ ] Forgot password (non-existing) → 200 (generic response)
-- [ ] Reset password (valid token) → 200 + password updated
-- [ ] Reset password (expired token) → 400 error
-- [ ] Upload file → encrypted in GCS, metadata in MongoDB
-- [ ] Upload > 10MB → 400 error
-- [ ] Upload invalid MIME → 400 error
-- [ ] Upload > quota → 400 error
-- [ ] List files → pagination, sorting, filtering work
-- [ ] Download file → decrypted, correct filename
-- [ ] Delete file → removed from GCS + MongoDB, storage freed
-- [ ] Rename file → displayName updated only
-- [ ] Cross-user access → 404 (ownership check)
-- [ ] Profile picture upload → JPG/PNG/WebP, 2MB max
-- [ ] Storage usage endpoint → correct calculations
-- [ ] **Blocked user login** → 200 success, isBlocked in response
-- [ ] **Blocked user storage operations** → 403 STORAGE_BLOCKED
-- [ ] **Blocked user profile access** → 200 success
-- [ ] **Admin block/unblock user** → updates isBlocked, blockedAt, blockedBy, blockReason
-- [ ] **Admin storage allocation** → 50 MB increments, progress bar updates immediately
-- [ ] Submit support ticket → allowed category, valid message, status open
-- [ ] Storage increase ticket → only accepts 50, 100, 150, or 200 MB
-- [ ] Duplicate support ticket within 15 minutes → rejected
-- [ ] User ticket access → users can only list and view their own tickets
-- [ ] Admin support workflow → list tickets, reply, and update status
-- [ ] Approve storage request → user's allocation updated and audit log recorded
-- [ ] Reject storage request → ticket rejected and audit log recorded
-- [ ] **Rate limiting** → general APIs 500/15min, storage APIs 300/hour
-- [ ] **404 fix** → GET /api/admin/users returns 200
+
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the API with nodemon |
+| `npm start` | Start the API with Node |
+| `npm run create:superadmin` | Create or verify the root super administrator |
+| `node scripts/migrateStorageQuota.js` | Apply quota migration to existing users |
 
 ### Frontend
-- [ ] Login page → validation, error states, loading, role-based redirect
-- [ ] Register page → password strength, match validation
-- [ ] Forgot/Reset password → full flow works
-- [ ] Dashboard → stats, recent files, storage indicator, **blocked banner**
-- [ ] Files page → upload, search, filter, sort, download, delete, rename, **blocked banner**
-- [ ] Profile page → info edit, password change, picture upload/remove
-- [ ] Navbar → avatar, dropdown, logout
-- [ ] Help & Support → submit ticket and review recent ticket status/replies
-- [ ] My Support Requests → dashboard list scrolls internally when tickets exceed visible height
-- [ ] Admin Support Requests → search/filter, reply, status changes, storage approval/rejection
-- [ ] Protected routes → redirect to login, **admins redirected to /admin/dashboard**
-- [ ] Admin routes → AdminLayout, **no online features**
-- [ ] Admin Users → block/unblock, storage allocation (50MB), pagination
-- [ ] **Blocked user**: single toast for multiple API failures (toastId deduplication)
-- [ ] **Blocked user**: FileUpload disabled, FileList actions disabled
-- [ ] Responsive design → mobile, tablet, desktop
-- [ ] **Storage progress bar** → immediate update after admin allocation change
 
----
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the Vite development server |
+| `npm run build` | Create a production bundle in `dist/` |
+| `npm run preview` | Preview the production bundle |
+| `npm run lint` | Run Oxlint |
 
-## 🚀 Deployment
+## Production Considerations
 
-### Backend (Google Cloud Run)
-1. Build Docker image
-2. Push to Container Registry
-3. Deploy to Cloud Run
-4. Attach service account with GCS permissions
-5. Configure secrets in Secret Manager
-6. Set environment variables
+Before deployment:
 
-### Frontend (Vercel/Netlify/Cloud Storage)
-1. Build: `npm run build`
-2. Deploy `dist/` folder
-3. Configure API URL environment variable
+1. Use MongoDB Atlas or another managed MongoDB deployment.
+2. Configure Google Cloud Storage credentials for the runtime environment.
+3. Grant the runtime service account storage-object permissions.
+4. Use a private GCS bucket.
+5. Generate a new, strong 32-character JWT secret.
+6. Generate a new, random 32-byte UTF-8 encryption key and preserve it securely.
+7. Store secrets in Secret Manager or an equivalent secret provider.
+8. Set `NODE_ENV=production`.
+9. Set `FRONTEND_URL` to the deployed frontend origin.
+10. Set `VITE_API_URL` to the deployed API base URL ending in `/api`.
+11. Configure HTTPS for both applications.
+12. Configure Gmail SMTP or migrate to a managed email provider.
+13. Restrict CORS to known origins.
+14. Back up MongoDB and maintain an encryption-key recovery process.
+15. Monitor GCS, MongoDB, API, and Socket.IO health.
 
----
+## Troubleshooting
 
-## 📝 License
+### MongoDB connection failure
 
-MIT License - feel free to use for learning or production.
+- Confirm MongoDB is running.
+- Check `MONGODB_URI`.
+- For Atlas, allow the application IP in the network access list.
+- Verify database credentials and connection-string encoding.
 
----
+### Google Cloud Storage failure
 
-## 🤝 Contributing
+- Run `gcloud auth application-default login` locally.
+- Confirm `GCP_PROJECT_ID` and `GCS_BUCKET_NAME`.
+- Confirm the runtime identity can access the bucket.
+- Confirm Cloud Storage is enabled.
 
-1. Fork the repository
-2. Create feature branch
-3. Commit changes
-4. Push to branch
-5. Open Pull Request
+### Invalid encryption key
 
----
+`ENCRYPTION_KEY` must decode to exactly 32 bytes. Changing this value makes previously stored encrypted files unreadable.
 
-## 📞 Support
+### Frontend cannot reach the backend
 
-For issues or questions, please open a GitHub issue.
+- Confirm `VITE_API_URL=http://localhost:5000/api`.
+- Restart Vite after changing frontend environment variables.
+- Check that the backend is running on port `5000`.
+- Check browser CORS and network errors.
+
+### Reset email is not received
+
+- Verify the SMTP variables.
+- Use a Gmail app password rather than a normal account password.
+- Check spam and backend logs.
+- Confirm the reset link's frontend origin.
+
+### Socket.IO notifications do not connect
+
+- Confirm the frontend and backend ports.
+- Confirm `VITE_API_URL` contains `/api` only in the API path; the frontend removes `/api` when creating the Socket.IO URL.
+- Confirm a valid JWT is stored in `localStorage`.
+
+## Testing Checklist
+
+### Authentication
+
+- [ ] Register a user and receive a JWT
+- [ ] Sign in with valid credentials
+- [ ] Reject duplicate email registration
+- [ ] Reject invalid credentials
+- [ ] Change password with the current password
+- [ ] Complete a first-time password change
+- [ ] Request and complete a password reset
+- [ ] Confirm expired reset tokens are rejected
+
+### Files
+
+- [ ] Upload a file under 10 MB
+- [ ] Reject files over 10 MB
+- [ ] Reject unsupported MIME types
+- [ ] Reject uploads beyond the 300-MiB default quota
+- [ ] Search, filter, and sort files
+- [ ] Download and open the original file contents
+- [ ] Rename only the display name
+- [ ] Delete and verify storage usage decreases
+- [ ] Confirm a user cannot access another user's file
+
+### Administration
+
+- [ ] View dashboard statistics
+- [ ] Search and paginate users
+- [ ] Block and unblock a user
+- [ ] Change a user role
+- [ ] Increase and decrease storage allocation
+- [ ] Approve and reject support storage requests
+- [ ] Create and manage administrators as super admin
+- [ ] Verify audit-log entries
+
+### Blocked users
+
+- [ ] Confirm a blocked user can sign in
+- [ ] Confirm profile remains available
+- [ ] Confirm file upload/list/download/rename/delete APIs return `STORAGE_BLOCKED`
+- [ ] Confirm the blocked UI disables storage operations
+
+### Frontend
+
+- [ ] Run `npm run build`
+- [ ] Run `npm run lint`
+- [ ] Verify desktop, tablet, and mobile layouts
+- [ ] Verify protected route redirects
+- [ ] Verify Socket.IO connection and notification delivery
+
+## License
+
+The backend package metadata declares **ISC**. The repository does not include a root `LICENSE` file or an explicit license declaration for the frontend. If this project is intended for public distribution, add a root license file and confirm the licenses of any supplied assets and dependencies.
