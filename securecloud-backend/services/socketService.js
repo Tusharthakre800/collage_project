@@ -14,19 +14,10 @@ class SocketService {
   /**
    * Initialize Socket.IO server
    */
-  initialize(server) {
+  initialize(server, allowedOrigins = []) {
     this.io = new Server(server, {
       cors: {
-        origin: [
-          'http://localhost:3000',
-          'http://localhost:5173',
-          'http://localhost:5174',
-          'http://localhost:5175',
-          'http://127.0.0.1:3000',
-          'http://127.0.0.1:5173',
-          'http://127.0.0.1:5174',
-          'http://127.0.0.1:5175',
-        ].filter(Boolean),
+        origin: allowedOrigins,
         methods: ['GET', 'POST'],
         credentials: true,
       },

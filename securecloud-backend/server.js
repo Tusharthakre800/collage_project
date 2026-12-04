@@ -24,9 +24,6 @@ const app = express();
 // Create HTTP server
 const server = http.createServer(app);
 
-// Initialize Socket.IO
-socketService.initialize(server);
-
 // Trust proxy for rate limiting behind load balancers (Cloud Run)
 app.set('trust proxy', 1);
 
@@ -43,8 +40,8 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false,
 }));
 
-// CORS configuration - allow multiple origins for development
-const allowedOrigins = [
+// CORS configuration - allow local development and configured frontend origins
+const localOrigins = [
   'http://localhost:3000',
   'http://localhost:5173',
   'http://localhost:5174',
@@ -53,8 +50,16 @@ const allowedOrigins = [
   'http://127.0.0.1:5173',
   'http://127.0.0.1:5174',
   'http://127.0.0.1:5175',
+];
+const configuredFrontendOrigins = [
   process.env.FRONTEND_URL,
-].filter(Boolean);
+  ...(process.env.FRONTEND_ALLOWED_ORIGINS || '').split(','),
+]
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+const allowedOrigins = [...new Set([...localOrigins, ...configuredFrontendOrigins])];
+
+socketService.initialize(server, allowedOrigins);
 
 const corsOptions = {
   origin: (origin, callback) => {
