@@ -4,7 +4,6 @@ const mongoose = require('mongoose');
 const connectDB = async () => {
   try {
     const mongoURI = process.env.MONGODB_URI;
-    console.log(mongoURI);
 
     if (!mongoURI) {
       throw new Error('MONGODB_URI is not configured in .env file');

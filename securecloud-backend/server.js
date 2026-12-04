@@ -95,8 +95,16 @@ app.use('/api/auth/reset-password', resetPasswordRateLimiter);
 // Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-
 // Health check endpoint
+
+app.get('/', (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'SecureCloud API is running',
+    health: '/api/health',
+  });
+});
+
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     success: true,
