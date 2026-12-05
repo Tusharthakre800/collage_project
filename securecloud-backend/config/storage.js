@@ -4,17 +4,18 @@ let storage = null;
 let bucket = null;
 
 const loadCredentials = () => {
-  const keyJson = process.env.GCP_SERVICE_ACCOUNT_KEY;
+  const b64 = process.env.GCP_SERVICE_ACCOUNT_KEY_B64;
 
-  if (!keyJson) {
-    console.warn('GCP_SERVICE_ACCOUNT_KEY set nahi hai. Application Default Credentials use honge.');
+  if (!b64) {
+    console.warn('GCP_SERVICE_ACCOUNT_KEY_B64 set nahi hai. Application Default Credentials use honge.');
     return undefined;
   }
 
   try {
-    return JSON.parse(keyJson);
+    const json = Buffer.from(b64.trim(), 'base64').toString('utf8');
+    return JSON.parse(json);
   } catch (error) {
-    throw new Error('GCP_SERVICE_ACCOUNT_KEY valid JSON nahi hai. Quotes ya extra characters check karo.');
+    throw new Error('GCP_SERVICE_ACCOUNT_KEY_B64 decode nahi ho paya. Base64 value dobara copy karo.');
   }
 };
 
